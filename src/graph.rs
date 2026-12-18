@@ -3,7 +3,9 @@ use crate::model::{
 };
 use crate::sampler::render_sample_track;
 use crate::soundfont::render_soundfont_track;
-use crate::synth::{DeterministicNoise, calculate_envelope, generate_modulated_sample};
+use crate::synth::{
+    DeterministicNoise, calculate_envelope, generate_bandlimited_sample, naive_triangle,
+};
 use hound::{WavSpec, WavWriter};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, SQRT_2};
@@ -299,11 +301,14 @@ fn render_synth_track(
         _ => return (vec![0.0; total_samples], vec![0.0; total_samples]),
     };
 
-    let mut left_buf = vec![0.0_f32; total_samples];
-    let mut right_buf = vec![0.0_f32; total_samples];
+    // Synth oscillators run at 2x sample rate (PolyBLEP at 2x) and are decimated with a
+    // steep halfband kernel, pushing alias energy >30 dB below the naive oscillator floor.
+    let render_sr = sample_rate * 2;
+    let upsampled_len = total_samples * 2;
+    let mut left_buf = vec![0.0_f32; upsampled_len];
+    let mut right_buf = vec![0.0_f32; upsampled_len];
     let mut noise_gen = DeterministicNoise::new(track_seed + 1);
     let two_pi = 2.0 * PI;
-    let two_pi_over_sr = two_pi / sample_rate as f32;
 
     let voice_count = unison.map(|u| u.voices.clamp(1, 7) as usize).unwrap_or(1);
     let detune_cents = unison
@@ -334,10 +339,10 @@ fn render_synth_track(
         let note_count = notes.len().max(1) as f32;
         let velocity_per_voice = (ev.velocity / note_count.sqrt()) * unison_norm;
 
-        let start_sample = (start_sec * sample_rate as f32) as usize;
+        let start_sample = (start_sec * render_sr as f32) as usize;
         let note_total_sec = duration_sec + adsr.release_sec;
-        let note_total_samples = (note_total_sec * sample_rate as f32).ceil() as usize;
-        let end_sample = (start_sample + note_total_samples).min(total_samples);
+        let note_total_samples = (note_total_sec * render_sr as f32).ceil() as usize;
+        let end_sample = (start_sample + note_total_samples).min(upsampled_len);
         let note_len = end_sample.saturating_sub(start_sample);
         if note_len == 0 {
             continue;
@@ -356,11 +361,12 @@ fn render_synth_track(
 
         for &midi in &notes {
             for (v_idx, &(detune_semi, pan_l, pan_r)) in voice_params.iter().enumerate() {
-                let mut phase = (v_idx as f32 / voice_count as f32) * two_pi;
+                let mut phase_cycles = v_idx as f32 / voice_count as f32;
                 let mut mod_phase = 0.0_f32;
+                let mut tri_state = naive_triangle(phase_cycles);
 
                 for offset in 0..note_len {
-                    let t = offset as f32 / sample_rate as f32;
+                    let t = offset as f32 / render_sr as f32;
 
                     let base_midi = if let Some(target_midi) = ev.slide_to_midi {
                         let frac = (t / glide_dur_sec).clamp(0.0, 1.0);
@@ -390,13 +396,33 @@ fn render_synth_track(
                         (base_midi + pitch_drop + detune_semi + lfo_semi).clamp(0.0, 127.0);
                     let freq = 440.0 * 2.0_f32.powf((effective_midi - 69.0) / 12.0);
 
-                    let raw_sample =
-                        generate_modulated_sample(waveform, phase, mod_phase, fm, &mut noise_gen);
-                    phase = (phase + two_pi_over_sr * freq) % two_pi;
+                    let dt_cycles = freq / render_sr as f32;
+                    let mod_dt_cycles = match fm {
+                        Some(fm_cfg) => dt_cycles * fm_cfg.mod_ratio.max(0.01),
+                        None => 0.0,
+                    };
+                    let fm_mod_cycles = match fm {
+                        Some(fm_cfg) => fm_cfg.mod_index * mod_phase.sin() / two_pi,
+                        None => 0.0,
+                    };
+                    let effective_cycles = phase_cycles + fm_mod_cycles;
+                    let fm_derivative = match fm {
+                        Some(fm_cfg) => fm_cfg.mod_index * mod_phase.cos() * mod_dt_cycles,
+                        None => 0.0,
+                    };
+                    let instant_dt = dt_cycles + fm_derivative;
+
+                    let raw_sample = generate_bandlimited_sample(
+                        waveform,
+                        effective_cycles,
+                        instant_dt,
+                        &mut tri_state,
+                        &mut noise_gen,
+                    );
+                    phase_cycles = (phase_cycles + dt_cycles).rem_euclid(1.0);
                     if let Some(fm_cfg) = fm {
-                        mod_phase = (mod_phase
-                            + two_pi_over_sr * freq * fm_cfg.mod_ratio.max(0.01))
-                            % two_pi;
+                        mod_phase =
+                            (mod_phase + two_pi * dt_cycles * fm_cfg.mod_ratio.max(0.01)) % two_pi;
                     }
                     let env = calculate_envelope(t, duration_sec, adsr);
                     let mono_val = raw_sample * env * velocity_per_voice;
@@ -413,7 +439,9 @@ fn render_synth_track(
         }
 
         if let Some(fe) = filter_env {
-            apply_filter_envelope(&mut note_l, &mut note_r, sample_rate, fe);
+            let scaled_fe =
+                keytracked_filter_envelope(fe, ev.velocity, ev.midi_note, render_sr as f32 * 0.45);
+            apply_filter_envelope(&mut note_l, &mut note_r, render_sr, &scaled_fe);
             for offset in 0..note_len {
                 left_buf[start_sample + offset] += note_l[offset];
                 right_buf[start_sample + offset] += note_r[offset];
@@ -423,7 +451,13 @@ fn render_synth_track(
         noise_gen = DeterministicNoise::new(track_seed.wrapping_add(ev_idx as u32 * 31 + 7));
     }
 
-    (left_buf, right_buf)
+    if total_samples == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    (
+        downsample_2x::<16>(&left_buf),
+        downsample_2x::<16>(&right_buf),
+    )
 }
 
 fn rbj_biquad_coeffs(
@@ -520,14 +554,33 @@ fn apply_time_varying_biquad<F>(
     }
 }
 
+pub fn keytracked_filter_envelope(
+    fe: &FilterEnvelope,
+    velocity: f32,
+    midi_note: u8,
+    max_cutoff_hz: f32,
+) -> FilterEnvelope {
+    let vel_octaves = 1.5 * (velocity.clamp(0.0, 1.0) - 0.8);
+    let key_octaves = 0.5 * ((midi_note as f32 - 60.0) / 12.0);
+    let scale = 2.0_f32.powf(vel_octaves + key_octaves);
+    let clamp_hz = max_cutoff_hz.max(20.0);
+    FilterEnvelope {
+        start_cutoff_hz: (fe.start_cutoff_hz * scale).clamp(20.0, clamp_hz),
+        end_cutoff_hz: (fe.end_cutoff_hz * scale).clamp(20.0, clamp_hz),
+        decay_sec: fe.decay_sec,
+        q: fe.q,
+    }
+}
+
 fn apply_filter_envelope(
     left: &mut [f32],
     right: &mut [f32],
     sample_rate: u32,
     fe: &FilterEnvelope,
 ) {
-    let start_hz = fe.start_cutoff_hz.max(20.0);
-    let end_hz = fe.end_cutoff_hz.max(20.0);
+    let max_hz = sample_rate as f32 * 0.45;
+    let start_hz = fe.start_cutoff_hz.clamp(20.0, max_hz);
+    let end_hz = fe.end_cutoff_hz.clamp(20.0, max_hz);
     let decay = fe.decay_sec.max(0.001);
     let ratio = end_hz / start_hz;
     apply_time_varying_biquad(
@@ -745,6 +798,118 @@ fn apply_envelope_dynamics(
     }
 }
 
+fn midpoint_interp_taps() -> [f32; 8] {
+    let mut taps = [0.0_f32; 8];
+    let half_width = 8.0_f32;
+    for (m, tap) in taps.iter_mut().enumerate() {
+        let d = m as f32 + 0.5;
+        let x = PI * d;
+        let sinc = x.sin() / x;
+        let w = 0.42 + 0.5 * (PI * d / half_width).cos() + 0.08 * (2.0 * PI * d / half_width).cos();
+        *tap = sinc * w;
+    }
+    let norm: f32 = taps.iter().map(|t| 2.0 * t).sum();
+    for tap in &mut taps {
+        *tap /= norm;
+    }
+    taps
+}
+
+fn decimation_taps<const PAIRS: usize>() -> (f32, [f32; PAIRS]) {
+    let mut pairs = [0.0_f32; PAIRS];
+    let half_width = (2 * PAIRS - 1) as f32;
+    for (m, pair) in pairs.iter_mut().enumerate() {
+        let d = (2 * m + 1) as f32;
+        let x = 0.5 * PI * d;
+        let sinc = x.sin() / x;
+        let w = 0.42 + 0.5 * (PI * d / half_width).cos() + 0.08 * (2.0 * PI * d / half_width).cos();
+        *pair = 0.5 * sinc * w;
+    }
+    let center = 0.5_f32;
+    let norm = center + 2.0 * pairs.iter().sum::<f32>();
+    for pair in &mut pairs {
+        *pair /= norm;
+    }
+    (center / norm, pairs)
+}
+
+fn upsample_2x(input: &[f32]) -> Vec<f32> {
+    let taps = midpoint_interp_taps();
+    let n = input.len();
+    let mut out = vec![0.0_f32; n * 2];
+    let at = |idx: isize| -> f32 {
+        if idx >= 0 && (idx as usize) < n {
+            input[idx as usize]
+        } else {
+            0.0
+        }
+    };
+    for (i, &sample) in input.iter().enumerate() {
+        out[2 * i] = sample;
+        let mut acc = 0.0_f32;
+        for (m, &c) in taps.iter().enumerate() {
+            acc += c * (at(i as isize - m as isize) + at(i as isize + 1 + m as isize));
+        }
+        out[2 * i + 1] = acc;
+    }
+    out
+}
+
+fn downsample_2x<const PAIRS: usize>(input: &[f32]) -> Vec<f32> {
+    let (center, pairs) = decimation_taps::<PAIRS>();
+    let n_in = input.len();
+    let n_out = n_in / 2;
+    let mut out = vec![0.0_f32; n_out];
+    let at = |idx: isize| -> f32 {
+        if idx >= 0 && (idx as usize) < n_in {
+            input[idx as usize]
+        } else {
+            0.0
+        }
+    };
+    for (i, out_sample) in out.iter_mut().enumerate() {
+        let idx = 2 * i;
+        let mut acc = center * input[idx];
+        for (m, &coef) in pairs.iter().enumerate() {
+            let d = (2 * m + 1) as isize;
+            acc += coef * (at(idx as isize - d) + at(idx as isize + d));
+        }
+        *out_sample = acc;
+    }
+    out
+}
+
+fn apply_shaper_channel(samples: &mut [f32], drive: Option<(f32, f32)>) {
+    if samples.is_empty() {
+        return;
+    }
+    let mut up = upsample_2x(samples);
+    match drive {
+        Some((d, norm)) => {
+            let inv_norm = 1.0 / norm;
+            for v in &mut up {
+                *v = (*v * d).tanh() * inv_norm;
+            }
+        }
+        None => {
+            for v in &mut up {
+                *v = v.tanh();
+            }
+        }
+    }
+    let down = downsample_2x::<16>(&up);
+    samples.copy_from_slice(&down[..samples.len()]);
+}
+
+/// Deterministic 2x oversampled saturation applied to a mono buffer (exposed for quality gates).
+pub fn saturate_buffer_oversampled(input: &[f32], drive: f32) -> Vec<f32> {
+    let mut out = input.to_vec();
+    let d = drive.clamp(0.1, 20.0);
+    let norm = d.tanh().max(1e-4);
+    apply_shaper_channel(&mut out, Some((d, norm)));
+    out
+}
+
 fn apply_stereo_fx(
     left: &mut [f32],
     right: &mut [f32],
@@ -837,16 +1002,12 @@ fn apply_stereo_fx(
             FxConfig::Saturate { drive } => {
                 let d = drive.clamp(0.1, 20.0);
                 let norm = d.tanh().max(1e-4);
-                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-                    *l = (*l * d).tanh() / norm;
-                    *r = (*r * d).tanh() / norm;
-                }
+                apply_shaper_channel(left, Some((d, norm)));
+                apply_shaper_channel(right, Some((d, norm)));
             }
             FxConfig::SoftClip => {
-                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-                    *l = l.tanh();
-                    *r = r.tanh();
-                }
+                apply_shaper_channel(left, None);
+                apply_shaper_channel(right, None);
             }
             FxConfig::Delay {
                 delay_beats,

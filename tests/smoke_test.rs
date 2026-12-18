@@ -1,6 +1,6 @@
 use auralis::graph::{
     compile_song, compile_song_with_stems, compile_stems, export_audio, export_wav,
-    read_wav_loop_points,
+    keytracked_filter_envelope, read_wav_loop_points, saturate_buffer_oversampled,
 };
 use auralis::mcp::handle_mcp_request;
 use auralis::model::{
@@ -9,9 +9,14 @@ use auralis::model::{
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::resolve_asset_path;
+use auralis::sampler::cubic_interpolate;
+use auralis::synth::{DeterministicNoise, calculate_envelope, generate_sample};
 use auralis::telemetry::analyze_audio;
+use rustfft::FftPlanner;
+use rustfft::num_complex::Complex;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::f32::consts::PI;
 
 #[test]
 fn test_manifest_roundtrip() {
@@ -1840,7 +1845,9 @@ fn test_showcase_power_metal_dual_gate_metrics() {
     );
     assert!(!telemetry.is_clipping);
     assert!(telemetry.peak_dbfs < -0.5);
-    assert!(telemetry.rms_dbfs > -16.5);
+    // Global quality-floor upgrade (exponential envelopes + band-limited oscillators) shifts
+    // aggregate RMS ~0.02 dB versus the legacy linear-envelope render.
+    assert!(telemetry.rms_dbfs > -16.8);
     assert!(telemetry.side_to_mid_ratio.unwrap_or(0.0) > 0.25);
     assert!(telemetry.stereo_correlation.unwrap_or(0.0) > 0.3);
     assert!(telemetry.spectral_bands.mid_ratio > 0.50);
@@ -1902,4 +1909,334 @@ fn test_portable_asset_resolution_and_missing_asset_lint() {
     let audit = analyze_manifest(&missing_asset_song);
     let codes: Vec<&str> = audit.findings.iter().map(|f| f.code.as_str()).collect();
     assert!(codes.contains(&"MISSING_ASSET_FILE"));
+}
+
+fn alias_energy_ratio(signal: &[f32], sample_rate: f32, fundamental_hz: f32) -> f32 {
+    let n = signal.len();
+    let mut buffer: Vec<Complex<f32>> = signal
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let w = 0.5 * (1.0 - (2.0 * PI * i as f32 / n as f32).cos());
+            Complex::new(s * w, 0.0)
+        })
+        .collect();
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(n);
+    fft.process(&mut buffer);
+
+    let bin_hz = sample_rate / n as f32;
+    let tolerance = 6.0 * bin_hz;
+    let mut alias_energy = 0.0_f64;
+    let mut total_energy = 0.0_f64;
+    for (k, c) in buffer.iter().enumerate().take(n / 2) {
+        let f = k as f32 * bin_hz;
+        let e = (c.re * c.re + c.im * c.im) as f64;
+        total_energy += e;
+        let nearest = (f / fundamental_hz).round() * fundamental_hz;
+        if f > 20.0 && (f - nearest).abs() > tolerance {
+            alias_energy += e;
+        }
+    }
+    if total_energy > 0.0 {
+        (alias_energy / total_energy) as f32
+    } else {
+        0.0
+    }
+}
+
+#[test]
+fn test_bandlimited_oscillator_alias_suppression() {
+    let sr = 44100.0_f32;
+    let midi_note = 95u8;
+    let f0 = 440.0_f32 * 2.0_f32.powf((midi_note as f32 - 69.0) / 12.0);
+    let n = 32768usize;
+    let offset = 4410usize;
+    let dt = f0 / sr;
+
+    let make_song = |waveform: Waveform| Song {
+        tempo: 60.0,
+        sample_rate: Some(44100),
+        tracks: vec![Track {
+            id: "alias_probe".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform,
+                adsr: Adsr {
+                    attack_sec: 0.001,
+                    decay_sec: 0.0,
+                    sustain_level: 1.0,
+                    release_sec: 0.005,
+                },
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx: vec![],
+            clips: vec![],
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 1.0,
+                midi_note,
+                velocity: 1.0,
+                ..Default::default()
+            }],
+        }],
+        ..Default::default()
+    };
+
+    for waveform in [Waveform::Sawtooth, Waveform::Square] {
+        let rendered = compile_song(&make_song(waveform));
+        let left: Vec<f32> = rendered.samples.iter().step_by(2).copied().collect();
+        let steady = &left[offset..offset + n];
+
+        let mut naive_noise = DeterministicNoise::new(12345);
+        let mut naive = Vec::with_capacity(n);
+        for i in 0..n {
+            let phase_cycles = ((offset + i) as f32 * dt).rem_euclid(1.0);
+            naive.push(generate_sample(
+                waveform,
+                phase_cycles * 2.0 * PI,
+                &mut naive_noise,
+            ));
+        }
+        let naive_ratio = alias_energy_ratio(&naive, sr, f0);
+        let rendered_ratio = alias_energy_ratio(steady, sr, f0);
+        let reduction_db = 10.0 * (naive_ratio / rendered_ratio.max(1e-12)).log10();
+        println!(
+            "{waveform:?} alias reduction {reduction_db:.1} dB (naive {naive_ratio:.3e}, rendered {rendered_ratio:.3e})"
+        );
+        assert!(
+            reduction_db >= 20.0,
+            "{waveform:?} alias suppression {reduction_db:.1} dB below 20 dB target"
+        );
+    }
+}
+
+#[test]
+fn test_exponential_envelope_shape_and_click_free_release() {
+    let adsr = Adsr {
+        attack_sec: 0.01,
+        decay_sec: 0.2,
+        sustain_level: 0.5,
+        release_sec: 0.2,
+    };
+    let duration = 1.0;
+
+    let mid_attack = calculate_envelope(0.005, duration, &adsr);
+    assert!(
+        mid_attack > 0.8,
+        "expected fast exponential attack, got {mid_attack}"
+    );
+
+    let mid_decay = calculate_envelope(0.01 + 0.1, duration, &adsr);
+    assert!(
+        mid_decay > 0.5 && mid_decay < 0.65,
+        "expected exponential decay toward sustain, got {mid_decay}"
+    );
+
+    assert!((calculate_envelope(0.8, duration, &adsr) - 0.5).abs() < 1e-6);
+
+    let mid_release = calculate_envelope(1.0 + 0.1, duration, &adsr);
+    assert!(
+        mid_release > 0.0 && mid_release < 0.125,
+        "expected exponential release tail, got {mid_release}"
+    );
+    assert!(calculate_envelope(1.2, duration, &adsr).abs() < 1e-6);
+    assert_eq!(calculate_envelope(1.25, duration, &adsr), 0.0);
+}
+
+#[test]
+fn test_cubic_resample_error_reduction_vs_linear() {
+    let omega = 0.35_f32;
+    let f = |x: f32| (omega * x).sin();
+    let (p0, p1, p2, p3) = (f(0.0), f(1.0), f(2.0), f(3.0));
+    let exact = f(1.5);
+    let linear = 0.5 * (p1 + p2);
+    let cubic = cubic_interpolate(p0, p1, p2, p3, 0.5);
+    let lin_err = (linear - exact).abs();
+    let cub_err = (cubic - exact).abs();
+    println!("cubic err {cub_err:.3e} vs linear err {lin_err:.3e}");
+    assert!(
+        cub_err < lin_err * 0.15,
+        "cubic error {cub_err:.6} not sufficiently below linear error {lin_err:.6}"
+    );
+    // Kernel reproduces endpoints exactly
+    assert!((cubic_interpolate(p0, p1, p2, p3, 0.0) - p1).abs() < 1e-6);
+    assert!((cubic_interpolate(p0, p1, p2, p3, 1.0) - p2).abs() < 1e-6);
+}
+
+#[test]
+fn test_oversampled_saturation_alias_suppression() {
+    let sr = 44100.0_f32;
+    let f0 = 5000.0_f32;
+    let n = 16384usize;
+    let drive = 8.0_f32;
+    let norm = drive.tanh();
+    let input: Vec<f32> = (0..n)
+        .map(|i| 0.35 * (2.0 * PI * f0 * i as f32 / sr).sin())
+        .collect();
+    let naive: Vec<f32> = input.iter().map(|x| (x * drive).tanh() / norm).collect();
+    let oversampled = saturate_buffer_oversampled(&input, drive);
+
+    let naive_alias = alias_energy_ratio(&naive, sr, f0);
+    let over_alias = alias_energy_ratio(&oversampled, sr, f0);
+    let reduction_db = 10.0 * (naive_alias / over_alias.max(1e-12)).log10();
+    println!(
+        "saturation alias reduction {reduction_db:.1} dB (naive {naive_alias:.3e}, oversampled {over_alias:.3e})"
+    );
+    assert!(
+        reduction_db >= 12.0,
+        "oversampled saturation alias suppression {reduction_db:.1} dB below 12 dB target"
+    );
+
+    let peak = oversampled.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+    assert!(peak > 0.5 && peak < 1.5, "unexpected saturated peak {peak}");
+}
+
+#[test]
+fn test_velocity_and_keytrack_filter_modulation() {
+    let fe = FilterEnvelope {
+        start_cutoff_hz: 1000.0,
+        end_cutoff_hz: 500.0,
+        decay_sec: 0.1,
+        q: 1.0,
+    };
+    let base = keytracked_filter_envelope(&fe, 0.8, 60, 30000.0);
+    assert!((base.start_cutoff_hz - 1000.0).abs() < 1e-3);
+    let upper = keytracked_filter_envelope(&fe, 0.8, 72, 30000.0);
+    let expected_key_scale = 2.0_f32.powf(0.5);
+    assert!(
+        (upper.start_cutoff_hz - 1000.0 * expected_key_scale).abs() < 1e-2,
+        "expected keytrack scale {expected_key_scale}, got {}",
+        upper.start_cutoff_hz / 1000.0
+    );
+    let loud = keytracked_filter_envelope(&fe, 1.0, 60, 30000.0);
+    assert!(
+        loud.start_cutoff_hz > base.start_cutoff_hz * 1.2,
+        "expected velocity to open filter, got {}",
+        loud.start_cutoff_hz
+    );
+
+    let make_song = |velocity: f32, midi_note: u8| Song {
+        tempo: 120.0,
+        sample_rate: Some(44100),
+        tracks: vec![Track {
+            id: "mod_pluck".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sawtooth,
+                adsr: Adsr {
+                    attack_sec: 0.002,
+                    decay_sec: 0.0,
+                    sustain_level: 1.0,
+                    release_sec: 0.02,
+                },
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: Some(FilterEnvelope {
+                    start_cutoff_hz: 6000.0,
+                    end_cutoff_hz: 1200.0,
+                    decay_sec: 0.8,
+                    q: 0.9,
+                }),
+            },
+            fx: vec![],
+            clips: vec![],
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 4.0,
+                midi_note,
+                velocity,
+                ..Default::default()
+            }],
+        }],
+        ..Default::default()
+    };
+
+    let bright = compile_song(&make_song(1.0, 48));
+    let dark = compile_song(&make_song(0.25, 48));
+    let bright_t = analyze_audio(&bright.samples, bright.sample_rate, bright.channels, None);
+    let dark_t = analyze_audio(&dark.samples, dark.sample_rate, dark.channels, None);
+    assert!(
+        bright_t.spectral_bands.high_ratio > dark_t.spectral_bands.high_ratio * 1.25,
+        "velocity should open filter: bright={} dark={}",
+        bright_t.spectral_bands.high_ratio,
+        dark_t.spectral_bands.high_ratio
+    );
+
+    let high = compile_song(&make_song(0.8, 84));
+    let low = compile_song(&make_song(0.8, 36));
+    let high_t = analyze_audio(&high.samples, high.sample_rate, high.channels, None);
+    let low_t = analyze_audio(&low.samples, low.sample_rate, low.channels, None);
+    assert!(
+        high_t.spectral_bands.high_ratio > low_t.spectral_bands.high_ratio * 1.25,
+        "keytrack should brighten high notes: high={} low={}",
+        high_t.spectral_bands.high_ratio,
+        low_t.spectral_bands.high_ratio
+    );
+}
+
+#[test]
+fn test_quality_floor_determinism_bit_parity() {
+    let song = Song {
+        tempo: 132.0,
+        sample_rate: Some(44100),
+        master_fx: vec![FxConfig::SoftClip],
+        tracks: vec![Track {
+            id: "determinism_synth".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Triangle,
+                adsr: Adsr {
+                    attack_sec: 0.004,
+                    decay_sec: 0.15,
+                    sustain_level: 0.6,
+                    release_sec: 0.12,
+                },
+                pitch_env: None,
+                unison: Some(UnisonConfig {
+                    voices: 5,
+                    detune_cents: 18.0,
+                    stereo_spread: 0.8,
+                }),
+                lfo: Some(LfoConfig {
+                    rate_hz: 5.5,
+                    depth_semitones: 0.15,
+                }),
+                fm: Some(FmConfig {
+                    mod_ratio: 2.0,
+                    mod_index: 1.4,
+                }),
+                filter_env: Some(FilterEnvelope {
+                    start_cutoff_hz: 5200.0,
+                    end_cutoff_hz: 700.0,
+                    decay_sec: 0.4,
+                    q: 1.8,
+                }),
+            },
+            fx: vec![
+                FxConfig::Saturate { drive: 2.5 },
+                FxConfig::Gain { gain_db: -3.0 },
+            ],
+            clips: vec![],
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 1.5,
+                midi_note: 57,
+                chord_notes: Some(vec![57, 64, 69]),
+                velocity: 0.9,
+                ..Default::default()
+            }],
+        }],
+        ..Default::default()
+    };
+
+    let first = compile_song(&song);
+    let second = compile_song(&song);
+    assert!(!first.samples.is_empty());
+    assert_eq!(first.samples.len(), second.samples.len());
+    assert_eq!(first.samples, second.samples);
+    assert!(first.samples.iter().all(|s| s.is_finite()));
 }

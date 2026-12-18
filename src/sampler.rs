@@ -61,6 +61,14 @@ pub fn get_or_load_sample<P: AsRef<Path>>(
     Ok(loaded)
 }
 
+/// Catmull-Rom cubic interpolation between `p1` (t=0) and `p2` (t=1).
+pub fn cubic_interpolate(p0: f32, p1: f32, p2: f32, p3: f32, frac: f32) -> f32 {
+    let a = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
+    let b = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+    let c = -0.5 * p0 + 0.5 * p2;
+    ((a * frac + b) * frac + c) * frac + p1
+}
+
 pub fn render_sample_track(
     events: &[NoteEvent],
     wav_path: &str,
@@ -104,13 +112,25 @@ pub fn render_sample_track(
                     break;
                 }
                 let frac = (src_pos - idx0 as f64) as f32;
-                let l0 = sample.left[idx0];
-                let l1 = sample.left.get(idx0 + 1).copied().unwrap_or(0.0);
-                let r0 = sample.right[idx0];
-                let r1 = sample.right.get(idx0 + 1).copied().unwrap_or(0.0);
+                let len = sample.left.len();
+                let im1 = idx0.saturating_sub(1);
+                let ip1 = (idx0 + 1).min(len - 1);
+                let ip2 = (idx0 + 2).min(len - 1);
 
-                let l_val = l0 + (l1 - l0) * frac;
-                let r_val = r0 + (r1 - r0) * frac;
+                let l_val = cubic_interpolate(
+                    sample.left[im1],
+                    sample.left[idx0],
+                    sample.left[ip1],
+                    sample.left[ip2],
+                    frac,
+                );
+                let r_val = cubic_interpolate(
+                    sample.right[im1],
+                    sample.right[idx0],
+                    sample.right[ip1],
+                    sample.right[ip2],
+                    frac,
+                );
                 let env = if offset >= dur_samples.saturating_sub(fade_samples) {
                     (dur_samples - offset) as f32 / fade_samples as f32
                 } else {
