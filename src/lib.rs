@@ -11,13 +11,13 @@ pub mod telemetry;
 pub use graph::{
     RenderedAudio, WavFormat, compile_song, compile_song_with_stems, compile_stems, export_audio,
     export_audio_with_format, export_ogg, export_wav, export_wav_with_format, parse_wav_format,
-    read_wav_loop_points, read_wav_samples,
+    read_wav_loop_points, read_wav_samples, stem_output_path,
 };
 pub use model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Clip, DrumKitPreset,
-    DrumVoice, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig,
-    LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, SendTap, Song, SynthTimbre, Track,
-    UnisonConfig, Waveform,
+    DrumVoice, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, GlideMode, InstrumentConfig,
+    LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, SendTap, Song,
+    SynthTimbre, Track, UnisonConfig, Waveform,
 };
 pub use prelint::{
     Archetype, AuditSeverity, ManifestAudit, PreLintFinding, analyze_manifest,
@@ -26,5 +26,6 @@ pub use prelint::{
 pub use recipes::{AudioRecipe, RecipeCategory, get_recipe, list_recipes, parse_recipe_category};
 pub use soundfont::resolve_asset_path;
 pub use telemetry::{
-    AudioTelemetry, LoopTelemetry, SectionTelemetry, SpectralEnergy, analyze_audio,
+    AudioTelemetry, LoopTelemetry, SectionTelemetry, SpectralEnergy, StemTelemetry, analyze_audio,
+    summarize_stem_telemetry,
 };

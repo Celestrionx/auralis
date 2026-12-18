@@ -7,15 +7,15 @@ use auralis::mcp::handle_mcp_request;
 use auralis::model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, Clip,
     DrumKitPreset, DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig,
-    FxConfig, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope,
-    SampleZone, Send, SendTap, Song, SynthTimbre, Track, UnisonConfig, Waveform,
+    FxConfig, GlideMode, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern,
+    PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, Track, UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::recipes::{RecipeCategory, get_recipe, list_recipes};
 use auralis::resolve_asset_path;
 use auralis::sampler::cubic_interpolate;
 use auralis::synth::{DeterministicNoise, calculate_envelope, generate_sample};
-use auralis::telemetry::analyze_audio;
+use auralis::telemetry::{analyze_audio, summarize_stem_telemetry};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
@@ -3549,6 +3549,7 @@ fn test_sampler_single_zone_matches_sample_and_serde_defaults() {
             slide_to_midi: Some(62),
             glide_beats: Some(0.25),
             sustain: None,
+            ..Default::default()
         },
         NoteEvent {
             start_beats: 0.75,
@@ -5082,4 +5083,288 @@ fn test_showcase_daw_modern_dual_gate() {
         "diagnostics: {:?}",
         tel.diagnostics
     );
+}
+
+fn dominant_freq_hz(samples_mono: &[f32], sample_rate: f32) -> f32 {
+    let n = samples_mono.len().next_power_of_two().min(4096);
+    if n < 256 || samples_mono.len() < n {
+        return 0.0;
+    }
+    let slice = &samples_mono[..n];
+    let mut buffer: Vec<Complex<f32>> = slice
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let w = 0.5 * (1.0 - (2.0 * PI * i as f32 / n as f32).cos());
+            Complex::new(s * w, 0.0)
+        })
+        .collect();
+    let mut planner = FftPlanner::<f32>::new();
+    planner.plan_fft_forward(n).process(&mut buffer);
+    let bin_hz = sample_rate / n as f32;
+    let mut best_bin = 1usize;
+    let mut best_mag = 0.0_f32;
+    for (k, c) in buffer.iter().enumerate().take(n / 2).skip(1) {
+        let mag = c.re * c.re + c.im * c.im;
+        if mag > best_mag {
+            best_mag = mag;
+            best_bin = k;
+        }
+    }
+    best_bin as f32 * bin_hz
+}
+
+#[test]
+fn test_stem_telemetry_catches_masked_clipping() {
+    let song = Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
+        master_target_lufs: Some(-18.0),
+        buses: Vec::new(),
+        tempo: 120.0,
+        time_signature: (4, 4),
+        sample_rate: Some(44100),
+        loop_points: None,
+        master_fx: vec![FxConfig::Limiter {
+            ceiling_dbtp: -1.0,
+            release_sec: 0.05,
+            lookahead_ms: 3.0,
+            gain_db: 0.0,
+        }],
+        patterns: BTreeMap::new(),
+        tracks: vec![Track {
+            output: None,
+            gain_db: 6.0,
+            pan: 0.0,
+            automation: Vec::new(),
+            sends: Vec::new(),
+            id: "hot_lead".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sine,
+                adsr: Adsr {
+                    attack_sec: 0.005,
+                    decay_sec: 0.05,
+                    sustain_level: 1.0,
+                    release_sec: 0.02,
+                },
+                timbre: None,
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx: Vec::new(),
+            clips: Vec::new(),
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 2.0,
+                midi_note: 69,
+                velocity: 1.0,
+                ..Default::default()
+            }],
+        }],
+    };
+
+    let (master, stems) = compile_song_with_stems(&song);
+    let master_tel = analyze_audio(&master.samples, master.sample_rate, master.channels, None);
+    assert!(
+        !master_tel.is_clipping,
+        "master should not clip under target_lufs=-18.0 + limiter"
+    );
+    assert_eq!(stems.len(), 1);
+    let (track_id, stem_audio) = &stems[0];
+    let stem_tel = summarize_stem_telemetry(
+        track_id,
+        "hot_lead.wav",
+        &stem_audio.samples,
+        stem_audio.sample_rate,
+        stem_audio.channels,
+        stem_audio.loop_samples,
+    );
+    assert!(stem_tel.is_clipping, "raw stem +6 dB sine must report clipping");
+    assert!(stem_tel.true_peak_dbtp > 0.0);
+
+    // MCP stems=true path also writes stem and reports WARNING + Stem Telemetry
+    let out_dir = std::env::temp_dir().join("auralis_mcp_stem_test");
+    let _ = std::fs::create_dir_all(&out_dir);
+    let out_wav = out_dir.join("mix.wav");
+    let stem_wav = out_dir.join("mix_hot_lead.wav");
+    let resp = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 77,
+        "method": "tools/call",
+        "params": {
+            "name": "auralis_compile_audio",
+            "arguments": {
+                "manifest_json": serde_json::to_string(&song).expect("serialize song"),
+                "output_wav_path": out_wav.to_string_lossy(),
+                "stems": true
+            }
+        }
+    }));
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        text.contains("WARNING: Clipping detected on stem(s): hot_lead"),
+        "expected stem clipping warning in MCP output: {text}"
+    );
+    assert!(text.contains("Stem Telemetry:"));
+    assert!(stem_wav.exists());
+    let _ = std::fs::remove_file(&out_wav);
+    let _ = std::fs::remove_file(&stem_wav);
+    let _ = std::fs::remove_dir(&out_dir);
+}
+
+#[test]
+fn test_tail_glide_mode_vs_onset_glide() {
+    let song_tail = Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
+        master_target_lufs: None,
+        buses: Vec::new(),
+        tempo: 60.0, // 1 beat = 1.0 sec
+        time_signature: (4, 4),
+        sample_rate: Some(44100),
+        loop_points: None,
+        master_fx: Vec::new(),
+        patterns: BTreeMap::new(),
+        tracks: vec![Track {
+            output: None,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+            sends: Vec::new(),
+            id: "tail_lead".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sine,
+                adsr: Adsr {
+                    attack_sec: 0.005,
+                    decay_sec: 0.0,
+                    sustain_level: 1.0,
+                    release_sec: 0.02,
+                },
+                timbre: None,
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx: Vec::new(),
+            clips: Vec::new(),
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 1.0,
+                midi_note: 60, // C4 ~261.6 Hz
+                velocity: 0.85,
+                slide_to_midi: Some(72), // C5 ~523.25 Hz
+                glide_beats: Some(0.25), // glide only in last 0.25s
+                glide_mode: GlideMode::Tail,
+                ..Default::default()
+            }],
+        }],
+    };
+    let rendered = compile_song(&song_tail);
+    let left: Vec<f32> = rendered.samples.iter().step_by(2).copied().collect();
+    // Window at t=0.20s..0.35s must still hold near C4 (~261.6 Hz)
+    let early_f = dominant_freq_hz(&left[8820..15000], 44100.0);
+    // Window near end t=0.88s..0.99s must have slid up toward C5 (>450 Hz)
+    let tail_f = dominant_freq_hz(&left[38800..43800], 44100.0);
+    assert!(
+        (early_f - 261.63).abs() < 25.0,
+        "expected Tail glide to hold C4 early, got {early_f} Hz"
+    );
+    assert!(
+        tail_f > 420.0,
+        "expected Tail glide to bend toward C5 at tail, got {tail_f} Hz"
+    );
+}
+
+#[test]
+fn test_keytracked_filter_envelope_soft_knee_upper_register() {
+    let lead_fe = FilterEnvelope {
+        start_cutoff_hz: 6200.0,
+        end_cutoff_hz: 2200.0,
+        decay_sec: 0.22,
+        q: 1.0,
+    };
+    // High register A5 (midi 81) at high velocity (0.95) previously blew past 14.5 kHz
+    let scaled = keytracked_filter_envelope(&lead_fe, 0.95, 81, 18_000.0);
+    assert!(
+        scaled.start_cutoff_hz < 14_000.0 && scaled.start_cutoff_hz > 9_500.0,
+        "expected soft-knee cap between 9.5k and 14k Hz, got {}",
+        scaled.start_cutoff_hz
+    );
+}
+
+#[test]
+fn test_layered_lead_recipes_and_synth_sf_lint() {
+    for id in [
+        "synth_lead_layered_body",
+        "synth_lead_layered_saw_wide",
+        "synth_lead_layered_pluck_top",
+    ] {
+        let recipe = get_recipe(id).unwrap_or_else(|| panic!("missing recipe {id}"));
+        assert_eq!(recipe.category, RecipeCategory::SynthTimbre);
+        assert!(recipe.snippet_json.get("waveform").is_some());
+    }
+
+    // Mixing unattenuated Synth with SoundFont triggers SYNTH_SOUNDFONT_GAIN_MISMATCH
+    let sf2 = resolve_asset_path("assets/soundfonts/TimGM6mb.sf2");
+    if sf2.exists() {
+        let mut song = build_archetype_song(Archetype::Orchestral, None);
+        song.tracks.push(Track {
+            output: None,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+            sends: Vec::new(),
+            id: "hot_synth".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sawtooth,
+                adsr: Adsr::default(),
+                timbre: None,
+                pitch_env: None,
+                unison: Some(UnisonConfig {
+                    voices: 3,
+                    detune_cents: 12.0,
+                    stereo_spread: 0.5,
+                }),
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx: Vec::new(),
+            clips: Vec::new(),
+            events: vec![
+                NoteEvent {
+                    start_beats: 0.0,
+                    duration_beats: 1.0,
+                    midi_note: 72,
+                    velocity: 0.85,
+                    ..Default::default()
+                },
+                NoteEvent {
+                    start_beats: 1.0,
+                    duration_beats: 1.0,
+                    midi_note: 74,
+                    velocity: 0.72,
+                    ..Default::default()
+                },
+            ],
+        });
+        let audit = analyze_manifest(&song);
+        assert!(
+            audit
+                .findings
+                .iter()
+                .any(|f| f.code == "SYNTH_SOUNDFONT_GAIN_MISMATCH"),
+            "expected SYNTH_SOUNDFONT_GAIN_MISMATCH warning, got {:?}",
+            audit.findings
+        );
+    }
 }

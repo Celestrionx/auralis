@@ -101,6 +101,18 @@ fn has_highpass_or_sidechain(fx: &[FxConfig]) -> bool {
     })
 }
 
+fn effective_track_gain_db(track: &Track) -> f32 {
+    let fx_gain: f32 = track
+        .fx
+        .iter()
+        .filter_map(|effect| match effect {
+            FxConfig::Gain { gain_db } => Some(*gain_db),
+            _ => None,
+        })
+        .sum();
+    track.gain_db + fx_gain
+}
+
 /// Runs deterministic static pre-render intelligence checks on a `Song` manifest
 /// before PCM synthesis begins, flagging generic patterns and mix conflicts.
 pub fn analyze_manifest(song: &Song) -> ManifestAudit {
@@ -110,6 +122,8 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
     let mut max_end_beat = 0.0f32;
     let mut has_any_stereo_width = false;
     let mut low_end_tracks_without_carve = 0usize;
+    let mut has_unboosted_soundfont = false;
+    let mut hot_synth_tracks: Vec<String> = Vec::new();
     let bus_ids: BTreeSet<&str> = song.buses.iter().map(|bus| bus.id.as_str()).collect();
 
     for track in &song.tracks {
@@ -206,6 +220,9 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
             if has_low_note && pitch_env.is_none() && !has_highpass_or_sidechain(&track.fx) {
                 low_end_tracks_without_carve += 1;
             }
+            if *waveform != Waveform::Noise && effective_track_gain_db(track) > -3.0 {
+                hot_synth_tracks.push(track.id.clone());
+            }
         } else if let InstrumentConfig::DrumKit { kit, voices } = &track.instrument {
             let merged = drum_kit_default_voices(*kit);
             if merged
@@ -270,6 +287,9 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
 
         match &track.instrument {
             InstrumentConfig::SoundFont { soundfont_path, .. } => {
+                if effective_track_gain_db(track) < 6.0 {
+                    has_unboosted_soundfont = true;
+                }
                 if !resolve_asset_path(soundfont_path).exists() {
                     findings.push(PreLintFinding {
                         code: "MISSING_ASSET_FILE".to_string(),
@@ -441,6 +461,19 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
             message: "Multi-track mix has no SoftClip, Compressor, or Limiter on `master_fx`."
                 .to_string(),
             fix_hint: "Add `{\"type\": \"limiter\"}`, `{\"type\": \"softclip\"}`, or `Compressor` in `master_fx` to prevent summed peak clipping.".to_string(),
+        });
+    }
+
+    if has_unboosted_soundfont && !hot_synth_tracks.is_empty() {
+        findings.push(PreLintFinding {
+            code: "SYNTH_SOUNDFONT_GAIN_MISMATCH".to_string(),
+            severity: AuditSeverity::Warning,
+            track_id: None,
+            message: format!(
+                "Mix pairs SoundFont track(s) with unattenuated Synth track(s) ({}) above -3 dB; raw Synth voices typically render 15-25 LU hotter than SF2 presets.",
+                hot_synth_tracks.join(", ")
+            ),
+            fix_hint: "Attenuate Synth tracks by -6 to -12 dB (or boost SoundFont track gain_db / Compressor) and verify per-stem LUFS and dBTP.".to_string(),
         });
     }
 

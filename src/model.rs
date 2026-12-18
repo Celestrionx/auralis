@@ -525,6 +525,14 @@ impl Default for Adsr {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GlideMode {
+    #[default]
+    Onset,
+    Tail,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NoteEvent {
     pub start_beats: f32,
@@ -540,6 +548,8 @@ pub struct NoteEvent {
     #[serde(default)]
     pub glide_beats: Option<f32>,
     #[serde(default)]
+    pub glide_mode: GlideMode,
+    #[serde(default)]
     pub sustain: Option<bool>,
 }
 
@@ -553,6 +563,7 @@ impl Default for NoteEvent {
             velocity: default_velocity(),
             slide_to_midi: None,
             glide_beats: None,
+            glide_mode: GlideMode::default(),
             sustain: None,
         }
     }

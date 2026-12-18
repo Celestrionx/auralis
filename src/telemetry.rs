@@ -65,6 +65,39 @@ pub struct SpectralEnergy {
     pub high_ratio: f32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StemTelemetry {
+    pub track_id: String,
+    pub path: String,
+    pub integrated_lufs: f32,
+    pub peak_dbfs: f32,
+    pub true_peak_dbtp: f32,
+    pub is_clipping: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<String>,
+}
+
+/// Evaluates an exported per-track stem buffer using full BS.1770-4 / 4x true-peak telemetry.
+pub fn summarize_stem_telemetry(
+    track_id: &str,
+    path: &str,
+    samples: &[f32],
+    sample_rate: u32,
+    channels: u16,
+    loop_samples: Option<(u32, u32)>,
+) -> StemTelemetry {
+    let t = analyze_audio(samples, sample_rate, channels, loop_samples);
+    StemTelemetry {
+        track_id: track_id.to_string(),
+        path: path.to_string(),
+        integrated_lufs: t.integrated_lufs,
+        peak_dbfs: t.peak_dbfs,
+        true_peak_dbtp: t.true_peak_dbtp,
+        is_clipping: t.is_clipping,
+        diagnostics: t.diagnostics,
+    }
+}
+
 fn amplitude_to_dbfs(amp: f32) -> f32 {
     if amp > 1e-5 {
         20.0 * amp.log10()

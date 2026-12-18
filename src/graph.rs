@@ -1,7 +1,7 @@
 use crate::model::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, DrumKitPreset,
-    DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig,
-    NoteEvent, Send, SendTap, Song, SynthTimbre, Track, Waveform,
+    DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, GlideMode,
+    InstrumentConfig, NoteEvent, Send, SendTap, Song, SynthTimbre, Track, Waveform,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, SQRT_2};
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -818,6 +818,30 @@ pub fn compile_song_with_stems(song: &Song) -> (RenderedAudio, Vec<(String, Rend
     compile_song_internal(song, true)
 }
 
+/// Builds the deterministic per-track stem file path alongside `output`.
+pub fn stem_output_path(output: &Path, track_id: &str) -> PathBuf {
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let base = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("wav");
+    let safe_id: String = track_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    parent.join(format!("{}_{}.{}", base, safe_id, ext))
+}
+
 fn has_spatial_fx(fx_list: &[FxConfig]) -> bool {
     fx_list
         .iter()
@@ -936,7 +960,18 @@ fn render_synth_track(
                     let t = offset as f32 / render_sr as f32;
 
                     let base_midi = if let Some(target_midi) = ev.slide_to_midi {
-                        let frac = (t / glide_dur_sec).clamp(0.0, 1.0);
+                        let frac = match ev.glide_mode {
+                            GlideMode::Onset => (t / glide_dur_sec).clamp(0.0, 1.0),
+                            GlideMode::Tail => {
+                                let glide_start = (duration_sec - glide_dur_sec).max(0.0);
+                                let span = (duration_sec - glide_start).max(0.0001);
+                                if t <= glide_start {
+                                    0.0
+                                } else {
+                                    ((t - glide_start) / span).clamp(0.0, 1.0)
+                                }
+                            }
+                        };
                         midi as f32 + (target_midi as f32 - midi as f32) * frac
                     } else {
                         midi as f32
@@ -1030,8 +1065,9 @@ fn render_synth_track(
         }
 
         if let Some(fe) = filter_env {
+            let max_musical_cutoff_hz = (sample_rate as f32 * 0.45).min(18_000.0);
             let scaled_fe =
-                keytracked_filter_envelope(fe, ev.velocity, ev.midi_note, render_sr as f32 * 0.45);
+                keytracked_filter_envelope(fe, ev.velocity, ev.midi_note, max_musical_cutoff_hz);
             apply_filter_envelope(&mut note_l, &mut note_r, render_sr, &scaled_fe);
             for offset in 0..note_len {
                 left_buf[start_sample + offset] += note_l[offset];
@@ -1477,6 +1513,15 @@ fn apply_time_varying_biquad<F>(
     }
 }
 
+fn soft_knee_cutoff(cutoff_hz: f32, knee_start_hz: f32, ceiling_hz: f32) -> f32 {
+    if cutoff_hz <= knee_start_hz || ceiling_hz <= knee_start_hz {
+        return cutoff_hz.min(ceiling_hz);
+    }
+    let span = ceiling_hz - knee_start_hz;
+    let over = cutoff_hz - knee_start_hz;
+    knee_start_hz + span * (over / (over + span))
+}
+
 pub fn keytracked_filter_envelope(
     fe: &FilterEnvelope,
     velocity: f32,
@@ -1487,9 +1532,19 @@ pub fn keytracked_filter_envelope(
     let key_octaves = 0.5 * ((midi_note as f32 - 60.0) / 12.0);
     let scale = 2.0_f32.powf(vel_octaves + key_octaves);
     let clamp_hz = max_cutoff_hz.max(20.0);
+    let knee_start_hz = fe.start_cutoff_hz.max(9_500.0);
+    let soft_ceiling_hz = fe.start_cutoff_hz.max(14_000.0).min(clamp_hz);
     FilterEnvelope {
-        start_cutoff_hz: (fe.start_cutoff_hz * scale).clamp(20.0, clamp_hz),
-        end_cutoff_hz: (fe.end_cutoff_hz * scale).clamp(20.0, clamp_hz),
+        start_cutoff_hz: soft_knee_cutoff(
+            (fe.start_cutoff_hz * scale).clamp(20.0, clamp_hz),
+            knee_start_hz,
+            soft_ceiling_hz,
+        ),
+        end_cutoff_hz: soft_knee_cutoff(
+            (fe.end_cutoff_hz * scale).clamp(20.0, clamp_hz),
+            knee_start_hz,
+            soft_ceiling_hz,
+        ),
         decay_sec: fe.decay_sec,
         q: fe.q,
     }

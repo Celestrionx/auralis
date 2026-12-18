@@ -1,4 +1,4 @@
-use crate::model::NoteEvent;
+use crate::model::{GlideMode, NoteEvent};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use std::collections::HashMap;
 use std::fs::File;
@@ -158,11 +158,20 @@ pub fn render_soundfont_track(
             let delta_semi = (target_midi as f32 - ev.midi_note as f32).clamp(-12.0, 12.0);
             let glide_beats = ev.glide_beats.unwrap_or(ev.duration_beats).max(0.0001);
             let glide_samples = (glide_beats * sec_per_beat * sample_rate as f32) as usize;
-            let glide_end = (start_sample + glide_samples).min(end_sample);
+            let (glide_start, glide_end) = match ev.glide_mode {
+                GlideMode::Onset => (start_sample, (start_sample + glide_samples).min(end_sample)),
+                GlideMode::Tail => (
+                    end_sample.saturating_sub(glide_samples).max(start_sample),
+                    end_sample,
+                ),
+            };
+            if matches!(ev.glide_mode, GlideMode::Tail) && glide_start > start_sample {
+                timeline.push((start_sample, MidiAction::PitchBend(8192)));
+            }
             let steps = 16usize;
             for step in 0..=steps {
                 let frac = step as f32 / steps as f32;
-                let s_idx = start_sample + ((glide_end - start_sample) * step) / steps;
+                let s_idx = glide_start + ((glide_end - glide_start) * step) / steps;
                 let bend =
                     (8192 + ((delta_semi * frac / 12.0) * 8191.0).round() as i32).clamp(0, 16383);
                 timeline.push((s_idx, MidiAction::PitchBend(bend)));

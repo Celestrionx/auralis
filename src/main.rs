@@ -1,12 +1,12 @@
 use auralis::graph::{
     compile_song, compile_song_with_stems, export_audio_with_format, parse_wav_format,
-    read_wav_loop_points, read_wav_samples,
+    read_wav_loop_points, read_wav_samples, stem_output_path,
 };
 use auralis::mcp::run_stdio_mcp_server;
 use auralis::model::Song;
 use auralis::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::recipes::{get_recipe, list_recipes, parse_recipe_category};
-use auralis::telemetry::analyze_audio;
+use auralis::telemetry::{StemTelemetry, analyze_audio, summarize_stem_telemetry};
 use clap::{Parser, Subcommand};
 use std::fs;
 use std::path::PathBuf;
@@ -121,30 +121,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (compile_song(&song), Vec::new())
             };
             export_audio_with_format(&rendered, &output, wav_format)?;
+            let mut stem_audits: Vec<StemTelemetry> = Vec::new();
             if stems {
-                let parent = output
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or_else(|| std::path::Path::new("."));
-                let base = output
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("output");
-                let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("wav");
                 for (track_id, stem_audio) in &stem_buffers {
-                    let safe_id: String = track_id
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                                c
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    let stem_path = parent.join(format!("{}_{}.{}", base, safe_id, ext));
+                    let stem_path = stem_output_path(&output, track_id);
                     export_audio_with_format(stem_audio, &stem_path, wav_format)?;
-                    println!("Exported stem to {}", stem_path.display());
+                    let stem_str = stem_path.display().to_string();
+                    let audit = summarize_stem_telemetry(
+                        track_id,
+                        &stem_str,
+                        &stem_audio.samples,
+                        stem_audio.sample_rate,
+                        stem_audio.channels,
+                        stem_audio.loop_samples,
+                    );
+                    println!(
+                        "Exported stem {} (LUFS={:.2}, true_peak={:+.2} dBTP, clipping={})",
+                        stem_str, audit.integrated_lufs, audit.true_peak_dbtp, audit.is_clipping
+                    );
+                    if audit.is_clipping || audit.true_peak_dbtp > -0.5 {
+                        eprintln!(
+                            "Warning: Stem '{}' headroom alert (true_peak={:+.2} dBTP, clipping={}) — master limiter may mask stem overload.",
+                            track_id, audit.true_peak_dbtp, audit.is_clipping
+                        );
+                    }
+                    stem_audits.push(audit);
                 }
             }
             let telemetry = analyze_audio(
@@ -164,6 +165,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "Auditory Telemetry:\n{}",
                 serde_json::to_string_pretty(&telemetry)?
             );
+            if !stem_audits.is_empty() {
+                println!(
+                    "Stem Telemetry:\n{}",
+                    serde_json::to_string_pretty(&stem_audits)?
+                );
+            }
         }
         Commands::Eval { path } => {
             let (samples, sample_rate, channels) = read_wav_samples(&path)?;

@@ -1,11 +1,15 @@
-use crate::graph::{compile_song, export_audio, read_wav_loop_points, read_wav_samples};
+use crate::graph::{
+    compile_song, compile_song_with_stems, export_audio, read_wav_loop_points, read_wav_samples,
+    stem_output_path,
+};
 use crate::model::Song;
 use crate::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
 use crate::recipes::{get_recipe, list_recipes, parse_recipe_category};
 use crate::soundfont::get_or_load_soundfont;
-use crate::telemetry::analyze_audio;
+use crate::telemetry::{StemTelemetry, analyze_audio, summarize_stem_telemetry};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 
 struct SkillEntry {
     name: &'static str,
@@ -236,12 +240,13 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                     },
                     {
                         "name": "auralis_compile_audio",
-                        "description": "Compile a declarative song manifest into a WAV/OGG file and return both pre-render lint audit and post-render auditory telemetry",
+                        "description": "Compile a declarative song manifest into a WAV/OGG file and return both pre-render lint audit and post-render auditory telemetry (plus per-track stem telemetry when stems=true)",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
                                 "manifest_json": { "type": "string" },
-                                "output_wav_path": { "type": "string" }
+                                "output_wav_path": { "type": "string" },
+                                "stems": { "type": "boolean" }
                             },
                             "required": ["manifest_json", "output_wav_path"]
                         }
@@ -338,11 +343,19 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                         .get("output_wav_path")
                         .and_then(|s| s.as_str())
                         .unwrap_or("output.wav");
+                    let export_stems = arguments
+                        .get("stems")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
 
                     match serde_json::from_str::<Song>(manifest_str) {
                         Ok(song) => {
                             let pre_audit = analyze_manifest(&song);
-                            let rendered = compile_song(&song);
+                            let (rendered, stem_buffers) = if export_stems {
+                                compile_song_with_stems(&song)
+                            } else {
+                                (compile_song(&song), Vec::new())
+                            };
                             let telemetry = analyze_audio(
                                 &rendered.samples,
                                 rendered.sample_rate,
@@ -350,12 +363,68 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                                 rendered.loop_samples,
                             );
                             match export_audio(&rendered, wav_path) {
-                                Ok(_) => mcp_text(format!(
-                                    "Audio successfully written to {}.\nPre-Lint:\n{}\nTelemetry:\n{}",
-                                    wav_path,
-                                    serde_json::to_string_pretty(&pre_audit).unwrap_or_default(),
-                                    serde_json::to_string_pretty(&telemetry).unwrap_or_default()
-                                )),
+                                Ok(_) => {
+                                    let mut stem_audits: Vec<StemTelemetry> = Vec::new();
+                                    let mut stem_export_err: Option<String> = None;
+                                    if export_stems {
+                                        let out_ref = Path::new(wav_path);
+                                        for (track_id, stem_audio) in &stem_buffers {
+                                            let stem_path = stem_output_path(out_ref, track_id);
+                                            if let Err(e) = export_audio(stem_audio, &stem_path) {
+                                                stem_export_err = Some(format!(
+                                                    "Stem '{}' export error: {}",
+                                                    track_id, e
+                                                ));
+                                                break;
+                                            }
+                                            stem_audits.push(summarize_stem_telemetry(
+                                                track_id,
+                                                &stem_path.display().to_string(),
+                                                &stem_audio.samples,
+                                                stem_audio.sample_rate,
+                                                stem_audio.channels,
+                                                stem_audio.loop_samples,
+                                            ));
+                                        }
+                                    }
+                                    if let Some(err) = stem_export_err {
+                                        mcp_error(err)
+                                    } else if stem_audits.is_empty() {
+                                        mcp_text(format!(
+                                            "Audio successfully written to {}.\nPre-Lint:\n{}\nTelemetry:\n{}",
+                                            wav_path,
+                                            serde_json::to_string_pretty(&pre_audit)
+                                                .unwrap_or_default(),
+                                            serde_json::to_string_pretty(&telemetry)
+                                                .unwrap_or_default()
+                                        ))
+                                    } else {
+                                        let clipping_stems: Vec<&str> = stem_audits
+                                            .iter()
+                                            .filter(|s| s.is_clipping)
+                                            .map(|s| s.track_id.as_str())
+                                            .collect();
+                                        let clip_note = if clipping_stems.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(
+                                                "\nWARNING: Clipping detected on stem(s): {}",
+                                                clipping_stems.join(", ")
+                                            )
+                                        };
+                                        mcp_text(format!(
+                                            "Audio successfully written to {}.{}\nPre-Lint:\n{}\nTelemetry:\n{}\nStem Telemetry:\n{}",
+                                            wav_path,
+                                            clip_note,
+                                            serde_json::to_string_pretty(&pre_audit)
+                                                .unwrap_or_default(),
+                                            serde_json::to_string_pretty(&telemetry)
+                                                .unwrap_or_default(),
+                                            serde_json::to_string_pretty(&stem_audits)
+                                                .unwrap_or_default()
+                                        ))
+                                    }
+                                }
                                 Err(e) => mcp_error(format!("Audio export error: {}", e)),
                             }
                         }

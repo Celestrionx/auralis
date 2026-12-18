@@ -123,6 +123,44 @@ fn all_recipes() -> Vec<AudioRecipe> {
             }),
         },
         AudioRecipe {
+            id: "synth_lead_layered_body",
+            name: "Layered Lead — Centered Body (Layer 1/3)",
+            category: RecipeCategory::SynthTimbre,
+            description: "Focused triangle + subtle 1:1 FM body layer with tight 65ms release so consecutive pop/EDM lead notes stay clean without tail smear.",
+            snippet_json: json!({
+                "waveform": "triangle",
+                "adsr": { "attack_sec": 0.006, "decay_sec": 0.18, "sustain_level": 0.78, "release_sec": 0.065 },
+                "fm": { "mod_ratio": 1.0, "mod_index": 0.45 },
+                "lfo": { "rate_hz": 5.2, "depth_semitones": 0.06 },
+                "filter_env": { "start_cutoff_hz": 3600.0, "end_cutoff_hz": 1400.0, "decay_sec": 0.22, "q": 0.9 }
+            }),
+        },
+        AudioRecipe {
+            id: "synth_lead_layered_saw_wide",
+            name: "Layered Lead — Wide Detuned Saw (Layer 2/3)",
+            category: RecipeCategory::SynthTimbre,
+            description: "5-voice detuned PolyBLEP sawtooth width layer; pair with HighPass ~620 Hz at -6 dB under lead_body for lush width without harsh fizz.",
+            snippet_json: json!({
+                "waveform": "sawtooth",
+                "adsr": { "attack_sec": 0.010, "decay_sec": 0.20, "sustain_level": 0.68, "release_sec": 0.065 },
+                "unison": { "voices": 5, "detune_cents": 20.0, "stereo_spread": 0.90 },
+                "filter_env": { "start_cutoff_hz": 4400.0, "end_cutoff_hz": 1600.0, "decay_sec": 0.24, "q": 0.8 },
+                "timbre": { "noise_mix": 0.02 }
+            }),
+        },
+        AudioRecipe {
+            id: "synth_lead_layered_pluck_top",
+            name: "Layered Lead — FM Attack Pluck (Layer 3/3)",
+            category: RecipeCategory::SynthTimbre,
+            description: "Short 2:1 FM onset pluck layer; pair with HighPass ~700 Hz and blend low to define lead note transients through dense chords.",
+            snippet_json: json!({
+                "waveform": "sine",
+                "adsr": { "attack_sec": 0.002, "decay_sec": 0.14, "sustain_level": 0.15, "release_sec": 0.045 },
+                "fm": { "mod_ratio": 2.0, "mod_index": 1.85 },
+                "timbre": { "transient_click": 0.25 }
+            }),
+        },
+        AudioRecipe {
             id: "bus_parallel_drum_smash",
             name: "Parallel Drum Smash Bus",
             category: RecipeCategory::MixChain,
