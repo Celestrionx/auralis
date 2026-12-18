@@ -1,4 +1,7 @@
-use auralis::graph::{compile_song, compile_song_with_stems, export_audio, read_wav_loop_points};
+use auralis::graph::{
+    compile_song, compile_song_with_stems, export_audio_with_format, parse_wav_format,
+    read_wav_loop_points, read_wav_samples,
+};
 use auralis::mcp::run_stdio_mcp_server;
 use auralis::model::Song;
 use auralis::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
@@ -44,6 +47,9 @@ enum Commands {
         /// Output audio path (.wav or .ogg)
         #[arg(short, long, default_value = "output.wav")]
         output: PathBuf,
+        /// WAV bit depth/format when exporting .wav (16, 24, or f32)
+        #[arg(short, long, default_value = "16")]
+        format: String,
         /// Also export individual equal-length per-track stems alongside output
         #[arg(long)]
         stems: bool,
@@ -102,8 +108,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Compile {
             manifest,
             output,
+            format,
             stems,
         } => {
+            let wav_format = parse_wav_format(&format).map_err(std::io::Error::other)?;
             let content = fs::read_to_string(&manifest)?;
             let song: Song = serde_json::from_str(&content)?;
             let pre_audit = analyze_manifest(&song);
@@ -112,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 (compile_song(&song), Vec::new())
             };
-            export_audio(&rendered, &output)?;
+            export_audio_with_format(&rendered, &output, wav_format)?;
             if stems {
                 let parent = output
                     .parent()
@@ -135,7 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         })
                         .collect();
                     let stem_path = parent.join(format!("{}_{}.{}", base, safe_id, ext));
-                    export_audio(stem_audio, &stem_path)?;
+                    export_audio_with_format(stem_audio, &stem_path, wav_format)?;
                     println!("Exported stem to {}", stem_path.display());
                 }
             }
@@ -158,15 +166,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Commands::Eval { path } => {
-            let mut reader = hound::WavReader::open(&path)?;
-            let spec = reader.spec();
-            let samples: Vec<f32> = reader
-                .samples::<i16>()
-                .filter_map(Result::ok)
-                .map(|s| s as f32 / i16::MAX as f32)
-                .collect();
+            let (samples, sample_rate, channels) = read_wav_samples(&path)?;
             let loop_samples = read_wav_loop_points(&path);
-            let telemetry = analyze_audio(&samples, spec.sample_rate, spec.channels, loop_samples);
+            let telemetry = analyze_audio(&samples, sample_rate, channels, loop_samples);
             println!("{}", serde_json::to_string_pretty(&telemetry)?);
         }
         Commands::Recipes { category, id } => {

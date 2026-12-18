@@ -9,8 +9,9 @@ pub mod synth;
 pub mod telemetry;
 
 pub use graph::{
-    RenderedAudio, compile_song, compile_song_with_stems, compile_stems, export_audio, export_ogg,
-    export_wav, read_wav_loop_points,
+    RenderedAudio, WavFormat, compile_song, compile_song_with_stems, compile_stems, export_audio,
+    export_audio_with_format, export_ogg, export_wav, export_wav_with_format, parse_wav_format,
+    read_wav_loop_points, read_wav_samples,
 };
 pub use model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Clip, DrumKitPreset,

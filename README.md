@@ -2,7 +2,7 @@
   <img src="doc/assets/auralis-logo.png" alt="Auralis logo" width="180" />
 </p>
 
-<h1 align="center">Auralis (<code>v0.2.1</code>)</h1>
+<h1 align="center">Auralis (<code>v0.3.0</code>)</h1>
 
 <p align="center">
   Headless Audio Graph Compiler &amp; Auditory Telemetry Engine in pure Rust for autonomous AI agents.<br />
@@ -10,9 +10,9 @@
 </p>
 
 ## For AI Agents
-See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0025`).
+See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0026`).
 
-## Capabilities (`v0.2.1`)
+## Capabilities (`v0.3.0`)
 - **Declarative Composition**: JSON/YAML `Song` manifests with reusable `Pattern` definitions, track `Clip` scheduling (`repeat`, `transpose_semitones`, `velocity_scale`), chords, portamento (`slide_to_midi`), and seamless `LoopPoints`.
 - **Pre-Render Intelligence & Skills**: Static `<1 ms` manifest linting (`auralis lint` / `auralis_lint_manifest`) catching flat velocities, bare oscillators, missing `Pattern`/`Clip` reuse, and low-end masking before synthesis, paired with archetype scaffolding (`init --archetype`) and 4 embedded composition/SFX skills.
 - **Five Sample & Synthesis Backends**:
@@ -23,7 +23,7 @@ See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural bound
   - `Sampler`: Native multisample WAV zones (`InstrumentConfig::Sampler { zones }`) with inclusive key and velocity layers (velocity 0–1), deterministic per-group round-robin, per-zone root/tune/gain/constant-power pan, stacked matching layers, and glide/chord parity with `Sample`; missing zones warn and bypass silently.
 - **Mix Automation & Routing**: Absolute beat-based `AutomationLane`s (linear/step/smooth curves) for `gain_db`, `pan`, and per-bus send amounts on tracks, buses, and master; neutral post-FX channel strips with constant-power pan; track/bus `output` routing into group/submix buses, bus sends, deterministic topological DAG processing, greedy cycle-edge dropping, unknown-target fallback, and pre-fader/post-fader send taps.
 - **Deterministic Parallel DSP & FX**: Multi-threaded track rendering (`std::thread::scope`), parametric `Eq` (low-shelf/peak/high-shelf bands, up to 8), send/return `buses` for shared reverb/delay/parallel compression, generic IR `Convolve` engine (mono/stereo WAV, auto-resample, FFT partitioned cab/reverb impulse responses), resonant `LowPass` / `HighPass` / `BandPass` biquad filters, beat-synced `FilterSweep`, 2× oversampled `Saturate`/`SoftClip` waveshaping, `Compressor`, stereo-linked 4× lookahead true-peak `Limiter`, optional `master_target_lufs` loudness trim, track-keyed `Sidechain` ducking, `StereoWidth`, tempo-synced ping-pong `Delay`, Schroeder stereo `Reverb`, and `master_fx`.
-- **Game & DAW Export**: 32-bit/16-bit WAV with RIFF `smpl` loop chunks, OGG Vorbis with `LOOPSTART`/`LOOPLENGTH` tags (via `ffmpeg`), and equal-length `--stems` export.
+- **Game & DAW Export**: 16-bit TPDF-dithered PCM, 24-bit PCM, and 32-bit float WAV (`--format 16|24|f32`) with RIFF `smpl` loop chunks, OGG Vorbis with `LOOPSTART`/`LOOPLENGTH` tags (via `ffmpeg`), and equal-length `--stems` export.
 - **Closed-Loop Auditory Telemetry**: ITU-R BS.1770-4 `integrated_lufs` / `short_term_max_lufs` / `momentary_max_lufs` / `lra_lu`, 4× oversampled `true_peak_dbtp`, Peak/RMS dBFS, crest factor, stereo correlation, side-to-mid ratio, 32-window Hann FFT spectral energy ratios, time-sliced `sections`, and automated mix `diagnostics`.
 - **MCP Server & Recipe Packs**: Built-in stdio server exposing `auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, `auralis_list_recipes`, and `auralis_get_recipe`, plus `prompts` and `resources` serving all 4 `skills/`, and `auralis recipes` CLI for composable drum, synth, bus, and mastering JSON presets.
 
@@ -52,17 +52,18 @@ Add to your MCP config (`~/.config/.../mcp.json` or project `.mcp.json`):
   }
 }
 ```
-Exposes tools (`auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`), `prompts`, and `resources` (`auralis://skills/*`).
+Exposes tools (`auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, `auralis_list_recipes`, `auralis_get_recipe`), `prompts`, and `resources` (`auralis://skills/*`).
 
 ## Quick Start
 ```bash
 auralis init demo.json --archetype synthwave
 auralis lint demo.json --strict
-auralis compile demo.json -o output.wav --stems
+auralis compile demo.json -o output.wav --format 24 --stems
+auralis recipes --category mastering
 auralis compile examples/showcase_power_metal.json -o power_metal.ogg
 auralis eval output.wav
 auralis serve
 ```
 
 ## Examples
-Explore [examples/](examples/) for multi-genre BGM showcases (`showcase_synthwave.json`, `showcase_power_metal.json`, `showcase_lofi_jazzhop.json`, `showcase_edm_future_bass.json`, `showcase_cinematic_ambient.json`, `trap_anthem.json`, `uk_drill_dark.json`) and procedural SFX (`sfx_door_close.json`, `sfx_lightning_thunder.json`, `sfx_laser_shoot.json`).
+Explore [examples/](examples/) for multi-genre BGM showcases (`showcase_daw_modern.json`, `showcase_synthwave.json`, `showcase_power_metal.json`, `showcase_lofi_jazzhop.json`, `showcase_edm_future_bass.json`, `showcase_cinematic_ambient.json`, `trap_anthem.json`, `uk_drill_dark.json`) and procedural SFX (`sfx_door_close.json`, `sfx_lightning_thunder.json`, `sfx_laser_shoot.json`).

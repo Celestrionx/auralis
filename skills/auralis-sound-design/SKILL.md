@@ -10,13 +10,16 @@ A raw `Waveform::Sine` or `Square` with default `Adsr` and empty `fx` sounds lik
 - **Wide Analog Pads / Leads**: `waveform: "sawtooth"`, `unison: { voices: 4..7, detune_cents: 12..22, stereo_spread: 0.75..0.95 }`, plus `LowPass` (`1800–4500 Hz`) or `filter_env`.
 - **Organic Keys / Bells / Plucks**: `fm: { mod_ratio: 2.0..3.5, mod_index: 1.2..4.5 }` + `filter_env: { start_cutoff_hz: 4500, end_cutoff_hz: 600, decay_sec: 0.25, q: 1.4 }`.
 - **Expressive Vibrato**: `lfo: { rate_hz: 4.5..6.0, depth_semitones: 0.12..0.25 }` on sustained leads/strings.
-- **808 / Kick Punch**: `pitch_env: { drop_semitones: 24..42, decay_sec: 0.04..0.09 }` + `Saturate { drive: 1.3..2.0 }`.
+- **PWM / Sub / Click Layering**: Add `timbre: { sub_osc_mix, noise_mix, transient_click, pwm_duty }` on `Synth` for sub-octave weight, air, or narrow-pulse analog bass.
+- **Native `DrumKit` Synthesis**: Prefer `{"kit": "punchy_modern" | "analog_808" | "lofi_dusty"}` with optional per-MIDI `voices` overrides and `choke_group` attenuation over bare sine kicks.
 
-## 2. Acoustic & Sample Layering
-- **SoundFont 2 (`TimGM6mb.sf2`)**: Always query `auralis_inspect_soundfont` first rather than guessing `bank`/`preset` integers. Combine sustain (`sustain: true` on `NoteEvent`) with a subtle `Reverb { room_size: 0.55, damping: 0.45, mix: 0.22 }`.
-- **External WAV Samples**: Use `InstrumentConfig::Sample { wav_path, root_midi }` for authentic transients/foley layered under synth bodies.
+## 2. Acoustic, Sampler & IR Layering
+- **SoundFont 2 (`TimGM6mb.sf2`)**: Always query `auralis_inspect_soundfont` first rather than guessing `bank`/`preset` integers. Combine sustain (`sustain: true` on `NoteEvent`) with a shared reverb return bus.
+- **Multisample `Sampler` & `Sample`**: Use `InstrumentConfig::Sampler { zones }` for velocity layers, key splits, and round-robin variations, or `Sample` for single hits.
+- **IR `Convolve`**: Use `FxConfig::Convolve { ir_path, mix, gain_db }` for amp/cab modeling or natural room/hall impulse responses.
 
-## 3. Mix Carving & Master Bus
-1. **Kick-to-Bass / Pad Clarity**: Add `Sidechain { source_track: "kick", amount: 0.45..0.75, threshold_db: -24.0, attack_sec: 0.005, release_sec: 0.14 }` on bass and pads.
-2. **Stereo Panorama**: Distribute mid/high tracks across `-0.6..+0.6` via `Pan` or `unison.stereo_spread`; keep kick and sub centered.
-3. **Master Glue**: For `>= 3` tracks, always configure `master_fx` with `Compressor` and/or `SoftClip` to tame summed transients before `CLIPPING_DETECTED` occurs.
+## 3. Mix Carving, Buses & Mastering
+1. **Parametric `Eq` & Buses**: Carve conflicting mids with 8-band `Eq` (`low_shelf`, `peak`, `high_shelf`); route groups/reverbs/parallel drum crush through `Song.buses` (`post_fader` / `pre_fader` sends + `output` submix DAG).
+2. **Kick-to-Bass / Pad Clarity**: Add `Sidechain { source_track: "kick", amount: 0.45..0.75, threshold_db: -24.0, attack_sec: 0.005, release_sec: 0.14 }` on bass and pads.
+3. **Stereo Panorama**: Distribute mid/high tracks across `-0.6..+0.6` via channel-strip `pan`, `AutomationLane`, or `unison.stereo_spread`; keep kick and sub centered.
+4. **Mastering & Loudness**: For `>= 3` tracks, configure `master_fx` with glue `Compressor` + `Limiter { ceiling_dbtp: -1.0 }` and optionally set `master_target_lufs` (`-14.0` streaming, `-9.0` club, `-18.0` OST).

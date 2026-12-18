@@ -1,6 +1,7 @@
 use auralis::graph::{
-    compile_song, compile_song_with_stems, compile_stems, export_audio, export_wav,
-    keytracked_filter_envelope, read_wav_loop_points, saturate_buffer_oversampled,
+    RenderedAudio, WavFormat, compile_song, compile_song_with_stems, compile_stems, export_audio,
+    export_wav, export_wav_with_format, keytracked_filter_envelope, parse_wav_format,
+    read_wav_loop_points, read_wav_samples, saturate_buffer_oversampled,
 };
 use auralis::mcp::handle_mcp_request;
 use auralis::model::{
@@ -4977,4 +4978,108 @@ fn test_recipes_catalog_and_mcp_tools() {
         .expect("mcp text");
     assert!(body_text.contains("synth_pwm_retro_bass"));
     assert!(body_text.contains("pwm_duty"));
+}
+
+#[test]
+fn test_wav_format_dither_24bit_float32_and_eval_parity() {
+    assert_eq!(parse_wav_format("16").unwrap(), WavFormat::Pcm16);
+    assert_eq!(parse_wav_format("24").unwrap(), WavFormat::Pcm24);
+    assert_eq!(parse_wav_format("f32").unwrap(), WavFormat::Float32);
+    assert!(parse_wav_format("mp3").is_err());
+
+    let sr = 44100u32;
+    let frames = 2048usize;
+    let mut samples = Vec::with_capacity(frames * 2);
+    for i in 0..frames {
+        let s = 0.0002 * (2.0 * PI * 440.0 * i as f32 / sr as f32).sin();
+        samples.push(s);
+        samples.push(-s);
+    }
+    let audio = RenderedAudio {
+        sample_rate: sr,
+        channels: 2,
+        samples: samples.clone(),
+        loop_samples: Some((128, 1024)),
+    };
+
+    let base_dir = std::env::temp_dir();
+    let p16 = base_dir.join("auralis_fmt_16.wav");
+    let p24 = base_dir.join("auralis_fmt_24.wav");
+    let p32 = base_dir.join("auralis_fmt_f32.wav");
+
+    export_wav_with_format(&audio, &p16, WavFormat::Pcm16).expect("export 16");
+    export_wav_with_format(&audio, &p24, WavFormat::Pcm24).expect("export 24");
+    export_wav_with_format(&audio, &p32, WavFormat::Float32).expect("export f32");
+
+    let (s16, sr16, ch16) = read_wav_samples(&p16).expect("read 16");
+    let (s24, sr24, ch24) = read_wav_samples(&p24).expect("read 24");
+    let (s32, sr32, ch32) = read_wav_samples(&p32).expect("read f32");
+
+    assert_eq!((sr16, ch16), (sr, 2));
+    assert_eq!((sr24, ch24), (sr, 2));
+    assert_eq!((sr32, ch32), (sr, 2));
+    assert_eq!(s32, samples);
+
+    let max_err_24 = s24
+        .iter()
+        .zip(samples.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(max_err_24 < 1e-6, "24-bit max error too high: {max_err_24}");
+
+    // Deterministic TPDF 16-bit dither keeps small -74 dBFS signal bounded within ~2 LSB
+    let max_err_16 = s16
+        .iter()
+        .zip(samples.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_err_16 < 1.5e-4,
+        "16-bit TPDF error too high: {max_err_16}"
+    );
+
+    assert_eq!(read_wav_loop_points(&p16), Some((128, 1024)));
+    assert_eq!(read_wav_loop_points(&p24), Some((128, 1024)));
+    assert_eq!(read_wav_loop_points(&p32), Some((128, 1024)));
+
+    // Unified MCP eval handles 24-bit and float32 WAVs cleanly
+    let eval_24 = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "tools/call",
+        "params": {
+            "name": "auralis_eval_wav",
+            "arguments": { "wav_path": p24.to_string_lossy() }
+        }
+    }));
+    assert!(!eval_24["result"]["isError"].as_bool().unwrap_or(false));
+
+    let _ = std::fs::remove_file(p16);
+    let _ = std::fs::remove_file(p24);
+    let _ = std::fs::remove_file(p32);
+}
+
+#[test]
+fn test_showcase_daw_modern_dual_gate() {
+    let raw = std::fs::read_to_string("examples/showcase_daw_modern.json")
+        .expect("read showcase_daw_modern.json");
+    let song: Song = serde_json::from_str(&raw).expect("parse showcase_daw_modern.json");
+    let audit = analyze_manifest(&song);
+    assert!(audit.passed, "findings: {:?}", audit.findings);
+    assert_eq!(audit.quality_score, 100);
+
+    let rendered = compile_song(&song);
+    let tel = analyze_audio(
+        &rendered.samples,
+        rendered.sample_rate,
+        rendered.channels,
+        rendered.loop_samples,
+    );
+    assert!((tel.integrated_lufs - (-14.0)).abs() < 0.5);
+    assert!(tel.true_peak_dbtp <= -1.0);
+    assert!(
+        tel.diagnostics.is_empty(),
+        "diagnostics: {:?}",
+        tel.diagnostics
+    );
 }

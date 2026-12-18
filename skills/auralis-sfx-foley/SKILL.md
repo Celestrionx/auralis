@@ -12,6 +12,6 @@ Single-oscillator UI blips sound cheap. Layer 3 distinct tracks over short beats
 3. **Tail / Space**: Filtered `Noise` or pitched tail with `FilterSweep` closing downward (`end_hz < start_hz`) + short `Reverb { room_size: 0.35..0.65, damping: 0.5, mix: 0.25 }`.
 
 ## 2. Game Engine Loop Precision
-- **Seamless BGM**: Set `loop_points: { start_beat: 0.0, end_beat: <bar_aligned> }`. Let reverb/delay tails settle or use bar-aligned `LoopPoints` so `export_wav` injects RIFF `smpl` chunks and `export_ogg` embeds `LOOPSTART`/`LOOPLENGTH` Vorbis comments (Godot 4 compatible).
-- **Interactive Stems**: Use `cargo run -- compile song.json -o theme.ogg --stems` to emit equal-length stems for adaptive vertical remixing.
+- **Seamless BGM**: Set `loop_points: { start_beat: 0.0, end_beat: <bar_aligned> }`. Let reverb/delay/convolve tails settle or use bar-aligned `LoopPoints` so `export_wav` (16-bit TPDF, 24-bit, or 32-bit float via `--format`) injects RIFF `smpl` chunks and `export_ogg` embeds `LOOPSTART`/`LOOPLENGTH` Vorbis comments (Godot 4 compatible).
+- **Interactive Stems**: Use `cargo run -- compile song.json -o theme.ogg --stems` (or `--format 24` for WAV stems) to emit equal-length stems for adaptive vertical remixing.
 - **Reference Examples**: Study `examples/sfx_door_close.json`, `examples/sfx_laser_shoot.json`, and `examples/sfx_lightning_thunder.json`.

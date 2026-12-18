@@ -1,4 +1,4 @@
-use crate::graph::{compile_song, export_audio, read_wav_loop_points};
+use crate::graph::{compile_song, export_audio, read_wav_loop_points, read_wav_samples};
 use crate::model::Song;
 use crate::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
 use crate::recipes::{get_recipe, list_recipes, parse_recipe_category};
@@ -55,21 +55,9 @@ fn mcp_text(text: impl Into<String>) -> Value {
 }
 
 fn eval_wav_to_json(wav_path: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let mut reader = hound::WavReader::open(wav_path)?;
-    let spec = reader.spec();
-    let samples: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Int => {
-            let max_val = ((1_i64 << (spec.bits_per_sample.saturating_sub(1).max(1))) - 1) as f32;
-            reader
-                .samples::<i32>()
-                .filter_map(Result::ok)
-                .map(|s| s as f32 / max_val)
-                .collect()
-        }
-        hound::SampleFormat::Float => reader.samples::<f32>().filter_map(Result::ok).collect(),
-    };
+    let (samples, sample_rate, channels) = read_wav_samples(wav_path)?;
     let loop_samples = read_wav_loop_points(wav_path);
-    let telemetry = analyze_audio(&samples, spec.sample_rate, spec.channels, loop_samples);
+    let telemetry = analyze_audio(&samples, sample_rate, channels, loop_samples);
     Ok(serde_json::to_string_pretty(&telemetry)?)
 }
 

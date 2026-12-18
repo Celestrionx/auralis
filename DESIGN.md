@@ -8,24 +8,27 @@ Auralis is a headless audio graph compiler and auditory telemetry engine designe
 [Declarative Manifest (JSON)]
            │
            ▼
-     [model.rs] (Song, Tracks, Clips, Notes, FX params)
+     [model.rs] (Song, Tracks, Buses, AutomationLanes, Clips, Notes, FX)
            │
            ▼
-     [graph.rs] (Audio Graph & Offline DSP Render Pipeline)
+     [prelint.rs] (Static <1ms Mix & Routing Audit + Archetypes)
            │
-     ┌─────┴─────────────────────┐
-     ▼                           ▼
-[synth.rs]                 [telemetry.rs]
-(Oscillators, Envelopes)   (FFT, Peak, RMS, Clash Detect)
-     │                           │
-     ▼                           ▼
-[WAV / PCM Output]         [Acoustic Feedback JSON]
+           ▼
+     [graph.rs] (Parallel Track Render, Bus DAG, EQ/Convolve/Limiter, WAV/OGG)
+           │
+     ┌─────┴───────────────┬──────────────────┬──────────────────┐
+     ▼                     ▼                  ▼                  ▼
+[synth.rs]            [sampler.rs]       [soundfont.rs]     [telemetry.rs]
+(PolyBLEP, Timbre,    (WAV/Zones/RR)     (SF2 + CC64/Bend)  (BS.1770-4 LUFS/LRA,
+ DrumKit + Choke)                                            4x dBTP, FFT, Clash)
 ```
 
+Also includes `recipes.rs` (curated composable JSON presets) and `mcp.rs` (stdio MCP server).
+
 ## 3. Core Invariants
-1. **Deterministic Execution**: Same manifest + same parameters = identical PCM samples and identical telemetry metrics.
-2. **Zero Audio Driver Requirement**: Compiles offline directly to RAM buffers and files; does not require soundcards, ALSA/PulseAudio/JACK, or real-time audio clocks.
-3. **Closed-Loop Auditory Telemetry**: Every compilation produces quantitative telemetry (Peak, RMS, Spectral bands) enabling LLM self-correction.
+1. **Deterministic Execution**: Same manifest + same parameters = identical PCM samples (including deterministic TPDF 16-bit dither) and identical telemetry metrics.
+2. **Zero Audio Driver Requirement**: Compiles offline directly to RAM buffers and files (`16`-bit TPDF WAV, `24`-bit PCM WAV, `32`-bit float WAV, `OGG`); does not require soundcards, ALSA/PulseAudio/JACK, or real-time audio clocks.
+3. **Closed-Loop Auditory Telemetry**: Every compilation produces quantitative BS.1770-4 loudness (`integrated_lufs`, `lra_lu`), 4× `true_peak_dbtp`, Peak/RMS, and FFT spectral telemetry enabling LLM self-correction.
 4. **Separation of Model and DSP**: The manifest model (`model.rs`) has no audio DSP logic or file I/O dependencies.
 
 ## 4. Non-Goals

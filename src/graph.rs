@@ -2190,24 +2190,83 @@ fn apply_lookahead_limiter(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WavFormat {
+    #[default]
+    Pcm16,
+    Pcm24,
+    Float32,
+}
+
+pub fn parse_wav_format(raw: &str) -> Result<WavFormat, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "16" | "pcm16" | "i16" => Ok(WavFormat::Pcm16),
+        "24" | "pcm24" | "i24" => Ok(WavFormat::Pcm24),
+        "32" | "f32" | "float32" | "float" => Ok(WavFormat::Float32),
+        other => Err(format!(
+            "Unknown WAV format '{other}'. Expected: 16, 24, or f32."
+        )),
+    }
+}
+
 pub fn export_wav<P: AsRef<Path>>(
     audio: &RenderedAudio,
     path: P,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    export_wav_with_format(audio, path, WavFormat::Pcm16)
+}
+
+pub fn export_wav_with_format<P: AsRef<Path>>(
+    audio: &RenderedAudio,
+    path: P,
+    format: WavFormat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (bits_per_sample, sample_format) = match format {
+        WavFormat::Pcm16 => (16, hound::SampleFormat::Int),
+        WavFormat::Pcm24 => (24, hound::SampleFormat::Int),
+        WavFormat::Float32 => (32, hound::SampleFormat::Float),
+    };
     let spec = WavSpec {
         channels: audio.channels,
         sample_rate: audio.sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
+        bits_per_sample,
+        sample_format,
     };
 
     let p = path.as_ref();
     {
         let mut writer = WavWriter::create(p, spec)?;
-        for &sample in &audio.samples {
-            let clamped = sample.clamp(-1.0, 1.0);
-            let sample_i16 = (clamped * i16::MAX as f32) as i16;
-            writer.write_sample(sample_i16)?;
+        match format {
+            WavFormat::Pcm16 => {
+                let mut dither_rng = DeterministicNoise::new(0x9e3779b9);
+                for &sample in &audio.samples {
+                    let clamped = sample.clamp(-1.0, 1.0);
+                    let dither = if clamped == 0.0 {
+                        0.0
+                    } else {
+                        0.5 * (dither_rng.next_sample() - dither_rng.next_sample())
+                    };
+                    let quantized = (clamped * i16::MAX as f32 + dither)
+                        .round()
+                        .clamp(i16::MIN as f32, i16::MAX as f32)
+                        as i16;
+                    writer.write_sample(quantized)?;
+                }
+            }
+            WavFormat::Pcm24 => {
+                const I24_MAX: f32 = 8_388_607.0;
+                const I24_MIN: f32 = -8_388_608.0;
+                for &sample in &audio.samples {
+                    let clamped = sample.clamp(-1.0, 1.0);
+                    let quantized = (clamped * I24_MAX).round().clamp(I24_MIN, I24_MAX) as i32;
+                    writer.write_sample(quantized)?;
+                }
+            }
+            WavFormat::Float32 => {
+                for &sample in &audio.samples {
+                    writer.write_sample(sample)?;
+                }
+            }
         }
         writer.finalize()?;
     }
@@ -2217,6 +2276,26 @@ pub fn export_wav<P: AsRef<Path>>(
     }
 
     Ok(())
+}
+
+/// Reads normalized `f32` PCM samples from 8/16/24/32-bit integer or 32-bit float WAV files.
+pub fn read_wav_samples<P: AsRef<Path>>(
+    path: P,
+) -> Result<(Vec<f32>, u32, u16), Box<dyn std::error::Error>> {
+    let mut reader = hound::WavReader::open(path)?;
+    let spec = reader.spec();
+    let samples: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Int => {
+            let max_val = ((1_i64 << spec.bits_per_sample.saturating_sub(1).max(1)) - 1) as f32;
+            reader
+                .samples::<i32>()
+                .filter_map(Result::ok)
+                .map(|s| s as f32 / max_val)
+                .collect()
+        }
+        hound::SampleFormat::Float => reader.samples::<f32>().filter_map(Result::ok).collect(),
+    };
+    Ok((samples, spec.sample_rate, spec.channels))
 }
 
 /// Exports rendered audio as OGG Vorbis via `ffmpeg` (`libvorbis`), embedding
@@ -2276,6 +2355,14 @@ pub fn export_audio<P: AsRef<Path>>(
     audio: &RenderedAudio,
     path: P,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    export_audio_with_format(audio, path, WavFormat::Pcm16)
+}
+
+pub fn export_audio_with_format<P: AsRef<Path>>(
+    audio: &RenderedAudio,
+    path: P,
+    wav_format: WavFormat,
+) -> Result<(), Box<dyn std::error::Error>> {
     let p = path.as_ref();
     if p.extension()
         .and_then(|e| e.to_str())
@@ -2283,7 +2370,7 @@ pub fn export_audio<P: AsRef<Path>>(
     {
         export_ogg(audio, p)
     } else {
-        export_wav(audio, p)
+        export_wav_with_format(audio, p, wav_format)
     }
 }
 
