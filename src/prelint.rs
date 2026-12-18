@@ -1,10 +1,11 @@
 use crate::model::{
-    Adsr, Clip, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig,
-    LoopPoints, NoteEvent, Pattern, PitchEnvelope, Song, Track, UnisonConfig, Waveform,
+    Adsr, AutomationTarget, Clip, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig,
+    InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, Song, Track,
+    UnisonConfig, Waveform,
 };
 use crate::soundfont::resolve_asset_path;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -108,6 +109,7 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
     let mut max_end_beat = 0.0f32;
     let mut has_any_stereo_width = false;
     let mut low_end_tracks_without_carve = 0usize;
+    let bus_ids: BTreeSet<&str> = song.buses.iter().map(|bus| bus.id.as_str()).collect();
 
     for track in &song.tracks {
         for clip in &track.clips {
@@ -209,6 +211,51 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
             has_any_stereo_width = true;
         }
 
+        if let Some(target) = &track.output
+            && !bus_ids.contains(target.as_str())
+        {
+            findings.push(PreLintFinding {
+                    code: "UNKNOWN_ROUTING_TARGET".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: Some(track.id.clone()),
+                    message: format!(
+                    "Track '{}' routes its output to unknown bus '{}'; routing falls back to master.",
+                    track.id, target
+                ),
+                fix_hint: "Define the target bus in `buses` or remove `output` to route directly to master.".to_string(),
+            });
+        }
+        for send in &track.sends {
+            if !bus_ids.contains(send.bus.as_str()) {
+                findings.push(PreLintFinding {
+                    code: "UNKNOWN_SEND_BUS".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: Some(track.id.clone()),
+                    message: format!(
+                        "Track '{}' sends to unknown bus '{}'; the send will be ignored.",
+                        track.id, send.bus
+                    ),
+                    fix_hint: "Add the target bus to `buses` or remove the send.".to_string(),
+                });
+            }
+        }
+        for lane in &track.automation {
+            if let AutomationTarget::Send { bus } = &lane.target
+                && !bus_ids.contains(bus.as_str())
+            {
+                findings.push(PreLintFinding {
+                    code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: Some(track.id.clone()),
+                    message: format!(
+                        "Track '{}' automation targets send bus '{}' which does not exist; lane ignored.",
+                        track.id, bus
+                    ),
+                    fix_hint: "Point the send lane at a bus defined in `buses`.".to_string(),
+                });
+            }
+        }
+
         match &track.instrument {
             InstrumentConfig::SoundFont { soundfont_path, .. } => {
                 if !resolve_asset_path(soundfont_path).exists() {
@@ -255,6 +302,69 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                 }
             }
             InstrumentConfig::Synth { .. } => {}
+        }
+    }
+
+    for bus in &song.buses {
+        if let Some(target) = &bus.output
+            && !bus_ids.contains(target.as_str())
+        {
+            findings.push(PreLintFinding {
+                    code: "UNKNOWN_ROUTING_TARGET".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: Some(bus.id.clone()),
+                message: format!(
+                    "Bus '{}' routes its output to unknown bus '{}'; routing falls back to master.",
+                    bus.id, target
+                ),
+                fix_hint: "Define the target bus in `buses` or remove `output` to route directly to master.".to_string(),
+            });
+        }
+        for send in &bus.sends {
+            if !bus_ids.contains(send.bus.as_str()) {
+                findings.push(PreLintFinding {
+                    code: "UNKNOWN_SEND_BUS".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: Some(bus.id.clone()),
+                    message: format!(
+                        "Bus '{}' sends to unknown bus '{}'; the send will be ignored.",
+                        bus.id, send.bus
+                    ),
+                    fix_hint: "Add the target bus to `buses` or remove the send.".to_string(),
+                });
+            }
+        }
+        for lane in &bus.automation {
+            if let AutomationTarget::Send { bus: target } = &lane.target
+                && !bus_ids.contains(target.as_str())
+            {
+                findings.push(PreLintFinding {
+                    code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: Some(bus.id.clone()),
+                    message: format!(
+                        "Bus '{}' automation targets send bus '{}' which does not exist; lane ignored.",
+                        bus.id, target
+                    ),
+                    fix_hint: "Point the send lane at a bus defined in `buses`.".to_string(),
+                });
+            }
+        }
+    }
+    for lane in &song.master_automation {
+        if let AutomationTarget::Send { bus } = &lane.target {
+            findings.push(PreLintFinding {
+                code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
+                severity: AuditSeverity::Warning,
+                track_id: None,
+                message: format!(
+                    "Master automation targets send bus '{}' which does not exist; lane ignored.",
+                    bus
+                ),
+                fix_hint:
+                    "Automate `gain_db` or `pan` on master; sends are owned by tracks and buses."
+                        .to_string(),
+            });
         }
     }
 
@@ -480,6 +590,9 @@ fn build_synthwave(tempo: f32) -> Song {
     );
 
     Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -501,6 +614,10 @@ fn build_synthwave(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "kick".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -531,6 +648,10 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "analog_bass".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -589,6 +710,10 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "wide_pad".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -649,6 +774,10 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "fm_arp".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -705,6 +834,10 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "hihat".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -768,6 +901,9 @@ fn build_ambient(tempo: f32) -> Song {
     );
 
     Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -780,6 +916,10 @@ fn build_ambient(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "sub_swell".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -806,6 +946,10 @@ fn build_ambient(tempo: f32) -> Song {
                 events: vec![note(0.0, 7.8, 38, 0.72), note(8.0, 7.8, 36, 0.60)],
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "nebula_pad".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -859,6 +1003,10 @@ fn build_ambient(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "bell_chime".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -964,6 +1112,9 @@ fn build_drill(tempo: f32) -> Song {
     );
 
     Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -976,6 +1127,10 @@ fn build_drill(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "kick".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -1005,6 +1160,10 @@ fn build_drill(tempo: f32) -> Song {
                 ],
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "glide_808".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -1045,6 +1204,10 @@ fn build_drill(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "dark_bell".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -1090,6 +1253,10 @@ fn build_drill(tempo: f32) -> Song {
                 ],
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "counter_hats".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -1152,6 +1319,9 @@ fn build_orchestral(tempo: f32) -> Song {
     let sf2_path = "assets/soundfonts/TimGM6mb.sf2".to_string();
 
     Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1164,6 +1334,10 @@ fn build_orchestral(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "piano".to_string(),
                 instrument: InstrumentConfig::SoundFont {
@@ -1202,6 +1376,10 @@ fn build_orchestral(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "strings".to_string(),
                 instrument: InstrumentConfig::SoundFont {
@@ -1229,6 +1407,10 @@ fn build_orchestral(tempo: f32) -> Song {
                 ],
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "contrabass".to_string(),
                 instrument: InstrumentConfig::SoundFont {
@@ -1246,6 +1428,9 @@ fn build_orchestral(tempo: f32) -> Song {
 
 fn build_sfx_impact(tempo: f32) -> Song {
     Song {
+        master_gain_db: 0.0,
+        master_pan: 0.0,
+        master_automation: Vec::new(),
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1255,6 +1440,10 @@ fn build_sfx_impact(tempo: f32) -> Song {
         patterns: BTreeMap::new(),
         tracks: vec![
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "transient_crack".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -1282,6 +1471,10 @@ fn build_sfx_impact(tempo: f32) -> Song {
                 events: vec![note(0.0, 0.15, 72, 0.92)],
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "sub_thump".to_string(),
                 instrument: InstrumentConfig::Synth {
@@ -1306,6 +1499,10 @@ fn build_sfx_impact(tempo: f32) -> Song {
                 events: vec![note(0.0, 0.6, 40, 0.95)],
             },
             Track {
+                output: None,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
                 sends: Vec::new(),
                 id: "air_tail".to_string(),
                 instrument: InstrumentConfig::Synth {

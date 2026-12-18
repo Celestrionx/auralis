@@ -1,6 +1,7 @@
 use crate::model::{
-    Bus, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig,
-    NoteEvent, Song, Track,
+    AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, EqBand, EqBandKind,
+    FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig, NoteEvent, Send, SendTap, Song,
+    Track,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
@@ -101,6 +102,257 @@ fn interleave_stereo(left: &[f32], right: &[f32]) -> Vec<f32> {
         interleaved.push(r);
     }
     interleaved
+}
+
+#[derive(Debug, Clone)]
+struct PreparedLane {
+    points: Vec<AutomationPoint>,
+}
+
+impl PreparedLane {
+    fn value_at(&self, beat: f32) -> f32 {
+        let first = &self.points[0];
+        if beat <= first.beat {
+            return first.value;
+        }
+        let last = &self.points[self.points.len() - 1];
+        if beat >= last.beat {
+            return last.value;
+        }
+        let right_idx = self.points.partition_point(|p| p.beat <= beat);
+        let left = &self.points[right_idx - 1];
+        let right = &self.points[right_idx];
+        let span = right.beat - left.beat;
+        if span <= 0.0 {
+            return right.value;
+        }
+        let t = ((beat - left.beat) / span).clamp(0.0, 1.0);
+        match left.curve {
+            AutomationCurve::Linear => left.value + (right.value - left.value) * t,
+            AutomationCurve::Step => left.value,
+            AutomationCurve::Smooth => {
+                let s = t * t * (3.0 - 2.0 * t);
+                left.value + (right.value - left.value) * s
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct NodeAutomation {
+    gain_db: Option<PreparedLane>,
+    pan: Option<PreparedLane>,
+    sends: HashMap<String, PreparedLane>,
+}
+
+impl NodeAutomation {
+    fn send_lane(&self, bus: &str) -> Option<&PreparedLane> {
+        self.sends.get(bus)
+    }
+}
+
+fn prepare_lane(lane: &AutomationLane, owner: &str, target_desc: &str) -> Option<PreparedLane> {
+    let mut points = Vec::with_capacity(lane.points.len());
+    for point in &lane.points {
+        if point.beat.is_finite() && point.value.is_finite() {
+            points.push(*point);
+        } else {
+            eprintln!(
+                "Warning: Automation lane {} on {} has a non-finite point; point ignored",
+                target_desc, owner
+            );
+        }
+    }
+    if points.is_empty() {
+        eprintln!(
+            "Warning: Automation lane {} on {} has no valid points; lane ignored",
+            target_desc, owner
+        );
+        return None;
+    }
+    points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+    Some(PreparedLane { points })
+}
+
+fn prepare_node_automation(
+    lanes: &[AutomationLane],
+    owner: &str,
+    send_buses: &HashSet<&str>,
+) -> NodeAutomation {
+    let mut prepared = NodeAutomation::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    for lane in lanes {
+        let target_desc = match &lane.target {
+            AutomationTarget::GainDb => "gain_db".to_string(),
+            AutomationTarget::Pan => "pan".to_string(),
+            AutomationTarget::Send { bus } => format!("send:{}", bus),
+        };
+        if !seen.insert(target_desc.clone()) {
+            eprintln!(
+                "Warning: Duplicate automation lane {} on {} ignored",
+                target_desc, owner
+            );
+            continue;
+        }
+        match &lane.target {
+            AutomationTarget::Send { bus } if !send_buses.contains(bus.as_str()) => {
+                eprintln!(
+                    "Warning: Automation lane for {} targets unknown send bus '{}'; ignored",
+                    owner, bus
+                );
+                continue;
+            }
+            _ => {}
+        }
+        let Some(prepared_lane) = prepare_lane(lane, owner, &target_desc) else {
+            continue;
+        };
+        match &lane.target {
+            AutomationTarget::GainDb => prepared.gain_db = Some(prepared_lane),
+            AutomationTarget::Pan => prepared.pan = Some(prepared_lane),
+            AutomationTarget::Send { bus } => {
+                prepared.sends.insert(bus.clone(), prepared_lane);
+            }
+        }
+    }
+    prepared
+}
+
+fn channel_pan_gains(pan: f32) -> (f32, f32) {
+    let pan = pan.clamp(-1.0, 1.0);
+    if pan == 0.0 {
+        (1.0, 1.0)
+    } else if pan <= -1.0 {
+        (SQRT_2, 0.0)
+    } else if pan >= 1.0 {
+        (0.0, SQRT_2)
+    } else {
+        let theta = (pan + 1.0) * (PI / 4.0);
+        (theta.cos() * SQRT_2, theta.sin() * SQRT_2)
+    }
+}
+
+fn apply_channel_strip(
+    left: &mut [f32],
+    right: &mut [f32],
+    base_gain_db: f32,
+    base_pan: f32,
+    automation: &NodeAutomation,
+    sample_rate: u32,
+    sec_per_beat: f32,
+) {
+    let base_gain_db = base_gain_db.clamp(-60.0, 36.0);
+    let base_pan = base_pan.clamp(-1.0, 1.0);
+    if automation.gain_db.is_none() && automation.pan.is_none() {
+        if base_gain_db == 0.0 && base_pan == 0.0 {
+            return;
+        }
+        let linear_gain = 10.0_f32.powf(base_gain_db / 20.0);
+        let (pan_l, pan_r) = channel_pan_gains(base_pan);
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            *l *= linear_gain * pan_l;
+            *r *= linear_gain * pan_r;
+        }
+        return;
+    }
+
+    let static_gain = 10.0_f32.powf(base_gain_db / 20.0);
+    let static_pan = channel_pan_gains(base_pan);
+    let sr = sample_rate.max(1) as f32;
+    let spb = sec_per_beat.max(1e-6);
+    for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+        let beat = (i as f32 / sr) / spb;
+        let linear_gain = match &automation.gain_db {
+            Some(lane) => {
+                let gain_db = lane.value_at(beat).clamp(-60.0, 36.0);
+                10.0_f32.powf(gain_db / 20.0)
+            }
+            None => static_gain,
+        };
+        let (pan_l, pan_r) = match &automation.pan {
+            Some(lane) => channel_pan_gains(lane.value_at(beat)),
+            None => static_pan,
+        };
+        *l *= linear_gain * pan_l;
+        *r *= linear_gain * pan_r;
+    }
+}
+
+enum SendGain<'a> {
+    Static(f32),
+    Automated(&'a PreparedLane),
+}
+
+impl<'a> SendGain<'a> {
+    fn resolve(send: &Send, lane: Option<&'a PreparedLane>) -> Self {
+        match lane {
+            None => Self::Static(send.amount.clamp(0.0, 1.0)),
+            Some(lane) => Self::Automated(lane),
+        }
+    }
+}
+
+fn add_send_to_bus(
+    src_left: &[f32],
+    src_right: &[f32],
+    dst_left: &mut [f32],
+    dst_right: &mut [f32],
+    gain: SendGain<'_>,
+    sample_rate: u32,
+    sec_per_beat: f32,
+) {
+    match gain {
+        SendGain::Static(amount) => {
+            if amount <= 0.0 {
+                return;
+            }
+            for i in 0..src_left.len() {
+                dst_left[i] += amount * src_left[i];
+                dst_right[i] += amount * src_right[i];
+            }
+        }
+        SendGain::Automated(lane) => {
+            let sr = sample_rate.max(1) as f32;
+            let spb = sec_per_beat.max(1e-6);
+            for i in 0..src_left.len() {
+                let beat = (i as f32 / sr) / spb;
+                let amount = lane.value_at(beat).clamp(0.0, 1.0);
+                dst_left[i] += amount * src_left[i];
+                dst_right[i] += amount * src_right[i];
+            }
+        }
+    }
+}
+
+fn add_buffer(dst_left: &mut [f32], dst_right: &mut [f32], src_left: &[f32], src_right: &[f32]) {
+    for i in 0..src_left.len() {
+        dst_left[i] += src_left[i];
+        dst_right[i] += src_right[i];
+    }
+}
+
+fn accepted_edge_creates_cycle(adjacency: &[Vec<usize>], source: usize, target: usize) -> bool {
+    if source == target {
+        return true;
+    }
+    let n = adjacency.len();
+    let mut visited = vec![false; n];
+    let mut stack = vec![target];
+    while let Some(node) = stack.pop() {
+        if node == source {
+            return true;
+        }
+        if visited[node] {
+            continue;
+        }
+        visited[node] = true;
+        for &next in &adjacency[node] {
+            if !visited[next] {
+                stack.push(next);
+            }
+        }
+    }
+    false
 }
 
 fn compile_song_internal(
@@ -225,6 +477,203 @@ fn compile_song_internal(
         (start_sample, end_sample)
     });
 
+    // Resolve active buses: first occurrence of each bus id wins.
+    let mut bus_indices: HashMap<&str, usize> = HashMap::new();
+    let mut active_buses: Vec<&Bus> = Vec::new();
+    for bus in &song.buses {
+        if bus_indices.contains_key(bus.id.as_str()) {
+            eprintln!("Warning: Duplicate bus id '{}' ignored", bus.id);
+            continue;
+        }
+        let idx = active_buses.len();
+        bus_indices.insert(bus.id.as_str(), idx);
+        active_buses.push(bus);
+    }
+    let active_bus_ids: HashSet<&str> = active_buses.iter().map(|b| b.id.as_str()).collect();
+    let bus_count = active_buses.len();
+
+    let track_automations: Vec<NodeAutomation> = song
+        .tracks
+        .iter()
+        .map(|track| {
+            prepare_node_automation(
+                &track.automation,
+                &format!("track '{}'", track.id),
+                &active_bus_ids,
+            )
+        })
+        .collect();
+    let bus_automations: Vec<NodeAutomation> = active_buses
+        .iter()
+        .map(|bus| {
+            prepare_node_automation(
+                &bus.automation,
+                &format!("bus '{}'", bus.id),
+                &active_bus_ids,
+            )
+        })
+        .collect();
+    let empty_bus_targets: HashSet<&str> = HashSet::new();
+    let master_automation =
+        prepare_node_automation(&song.master_automation, "master", &empty_bus_targets);
+
+    // Greedy cycle-edge acceptance in manifest order, then deterministic Kahn order
+    // (manifest-index tie-break) for bus processing.
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); bus_count];
+    let mut bus_main_dest: Vec<Option<usize>> = vec![None; bus_count];
+    let mut bus_send_dests: Vec<Vec<Option<usize>>> = active_buses
+        .iter()
+        .map(|bus| vec![None; bus.sends.len()])
+        .collect();
+
+    for (src_idx, bus) in active_buses.iter().enumerate() {
+        if let Some(target) = &bus.output {
+            match bus_indices.get(target.as_str()) {
+                Some(&dst) => {
+                    if accepted_edge_creates_cycle(&adjacency, src_idx, dst) {
+                        eprintln!(
+                            "Warning: Bus '{}' output to '{}' would create a routing cycle; edge dropped, routing to master",
+                            bus.id, target
+                        );
+                    } else {
+                        adjacency[src_idx].push(dst);
+                        bus_main_dest[src_idx] = Some(dst);
+                    }
+                }
+                None => eprintln!(
+                    "Warning: Bus '{}' output targets unknown bus '{}'; routing to master",
+                    bus.id, target
+                ),
+            }
+        }
+        for (send_idx, send) in bus.sends.iter().enumerate() {
+            match bus_indices.get(send.bus.as_str()) {
+                Some(&dst) => {
+                    if accepted_edge_creates_cycle(&adjacency, src_idx, dst) {
+                        eprintln!(
+                            "Warning: Bus '{}' send to '{}' would create a routing cycle; send ignored",
+                            bus.id, send.bus
+                        );
+                    } else {
+                        adjacency[src_idx].push(dst);
+                        bus_send_dests[src_idx][send_idx] = Some(dst);
+                    }
+                }
+                None => eprintln!(
+                    "Warning: Bus '{}' send targets unknown bus '{}'; send ignored",
+                    bus.id, send.bus
+                ),
+            }
+        }
+    }
+
+    let mut indegree = vec![0usize; bus_count];
+    for edges in &adjacency {
+        for &dst in edges {
+            indegree[dst] += 1;
+        }
+    }
+    let mut topo_order: Vec<usize> = Vec::with_capacity(bus_count);
+    let mut visited = vec![false; bus_count];
+    while topo_order.len() < bus_count {
+        let Some(next) = (0..bus_count).find(|&i| !visited[i] && indegree[i] == 0) else {
+            for (i, &was_visited) in visited.iter().enumerate() {
+                if !was_visited {
+                    eprintln!(
+                        "Warning: Bus routing cycle detected; processing remaining buses in manifest order"
+                    );
+                    topo_order.push(i);
+                }
+            }
+            break;
+        };
+        visited[next] = true;
+        topo_order.push(next);
+        for &dst in &adjacency[next] {
+            indegree[dst] = indegree[dst].saturating_sub(1);
+        }
+    }
+
+    let mut bus_buffers: Vec<(Vec<f32>, Vec<f32>)> = (0..bus_count)
+        .map(|_| (vec![0.0_f32; total_samples], vec![0.0_f32; total_samples]))
+        .collect();
+    let mut master_left = vec![0.0_f32; total_samples];
+    let mut master_right = vec![0.0_f32; total_samples];
+
+    // Track channel strips, sends, and output routing.
+    for (t_idx, (track, (left, right))) in
+        song.tracks.iter().zip(track_buffers.iter_mut()).enumerate()
+    {
+        let automation = &track_automations[t_idx];
+        let has_pre_fader_send = track
+            .sends
+            .iter()
+            .any(|send| matches!(send.tap, SendTap::PreFader));
+        let pre_fader = if has_pre_fader_send {
+            Some((left.clone(), right.clone()))
+        } else {
+            None
+        };
+        apply_channel_strip(
+            left,
+            right,
+            track.gain_db,
+            track.pan,
+            automation,
+            sample_rate,
+            sec_per_beat,
+        );
+
+        for send in &track.sends {
+            let Some(&dst_idx) = bus_indices.get(send.bus.as_str()) else {
+                eprintln!(
+                    "Warning: Track '{}' sends to unknown bus '{}'; send ignored",
+                    track.id, send.bus
+                );
+                continue;
+            };
+            let (src_left, src_right): (&[f32], &[f32]) = match send.tap {
+                SendTap::PreFader => match &pre_fader {
+                    Some((pl, pr)) => (pl.as_slice(), pr.as_slice()),
+                    None => (left.as_slice(), right.as_slice()),
+                },
+                SendTap::PostFader => (left.as_slice(), right.as_slice()),
+            };
+            let (dst_left, dst_right) = &mut bus_buffers[dst_idx];
+            add_send_to_bus(
+                src_left,
+                src_right,
+                dst_left,
+                dst_right,
+                SendGain::resolve(send, automation.send_lane(&send.bus)),
+                sample_rate,
+                sec_per_beat,
+            );
+        }
+
+        let track_output_bus = match &track.output {
+            None => None,
+            Some(target) => match bus_indices.get(target.as_str()) {
+                Some(&idx) => Some(idx),
+                None => {
+                    eprintln!(
+                        "Warning: Track '{}' output targets unknown bus '{}'; routing to master",
+                        track.id, target
+                    );
+                    None
+                }
+            },
+        };
+        match track_output_bus {
+            Some(dst_idx) => {
+                let (dst_left, dst_right) = &mut bus_buffers[dst_idx];
+                add_buffer(dst_left, dst_right, left, right);
+            }
+            None => add_buffer(&mut master_left, &mut master_right, left, right),
+        }
+    }
+
+    // Stems are per-track channel-strip outputs before routing, sends, and bus FX.
     let stems = if include_stems {
         song.tracks
             .iter()
@@ -245,69 +694,68 @@ fn compile_song_internal(
         Vec::new()
     };
 
-    let mut master_left = vec![0.0_f32; total_samples];
-    let mut master_right = vec![0.0_f32; total_samples];
-    for (left, right) in &track_buffers {
-        for i in 0..total_samples {
-            master_left[i] += left[i];
-            master_right[i] += right[i];
-        }
-    }
-
-    // Send/return buses: first occurrence of each bus id wins; sends tap post-FX track audio.
-    let mut bus_indices: HashMap<&str, usize> = HashMap::new();
-    let mut active_buses: Vec<&Bus> = Vec::new();
-    for bus in &song.buses {
-        if bus_indices.contains_key(bus.id.as_str()) {
-            eprintln!("Warning: Duplicate bus id '{}' ignored", bus.id);
-            continue;
-        }
-        let idx = active_buses.len();
-        bus_indices.insert(bus.id.as_str(), idx);
-        active_buses.push(bus);
-    }
-
-    let mut bus_buffers: Vec<(Vec<f32>, Vec<f32>)> = active_buses
-        .iter()
-        .map(|_| (vec![0.0_f32; total_samples], vec![0.0_f32; total_samples]))
-        .collect();
-
-    for (track, (left, right)) in song.tracks.iter().zip(track_buffers.iter()) {
-        for send in &track.sends {
-            let amount = send.amount.clamp(0.0, 1.0);
-            if amount <= 0.0 {
-                continue;
-            }
-            match bus_indices.get(send.bus.as_str()) {
-                Some(&idx) => {
-                    let (bus_left, bus_right) = &mut bus_buffers[idx];
-                    for i in 0..total_samples {
-                        bus_left[i] += amount * left[i];
-                        bus_right[i] += amount * right[i];
-                    }
-                }
-                None => eprintln!(
-                    "Warning: Track '{}' sends to unknown bus '{}'",
-                    track.id, send.bus
-                ),
-            }
-        }
-    }
-
-    for (bus, (left, right)) in active_buses.iter().zip(bus_buffers.iter_mut()) {
+    // Process buses in deterministic topological order.
+    for &bus_idx in &topo_order {
+        let bus = active_buses[bus_idx];
+        let (mut left, mut right) = std::mem::take(&mut bus_buffers[bus_idx]);
         if !bus.fx.is_empty() {
             apply_stereo_fx(
-                left,
-                right,
+                &mut left,
+                &mut right,
                 &bus.fx,
                 sample_rate,
                 sec_per_beat,
                 &sidechain_refs,
             );
         }
-        for i in 0..total_samples {
-            master_left[i] += left[i];
-            master_right[i] += right[i];
+        let has_pre_fader_send = bus
+            .sends
+            .iter()
+            .any(|send| matches!(send.tap, SendTap::PreFader));
+        let pre_fader = if has_pre_fader_send {
+            Some((left.clone(), right.clone()))
+        } else {
+            None
+        };
+        apply_channel_strip(
+            &mut left,
+            &mut right,
+            bus.gain_db,
+            bus.pan,
+            &bus_automations[bus_idx],
+            sample_rate,
+            sec_per_beat,
+        );
+
+        for (send_idx, send) in bus.sends.iter().enumerate() {
+            let Some(dst_idx) = bus_send_dests[bus_idx][send_idx] else {
+                continue;
+            };
+            let (src_left, src_right): (&[f32], &[f32]) = match send.tap {
+                SendTap::PreFader => match &pre_fader {
+                    Some((pl, pr)) => (pl.as_slice(), pr.as_slice()),
+                    None => (left.as_slice(), right.as_slice()),
+                },
+                SendTap::PostFader => (left.as_slice(), right.as_slice()),
+            };
+            let (dst_left, dst_right) = &mut bus_buffers[dst_idx];
+            add_send_to_bus(
+                src_left,
+                src_right,
+                dst_left,
+                dst_right,
+                SendGain::resolve(send, bus_automations[bus_idx].send_lane(&send.bus)),
+                sample_rate,
+                sec_per_beat,
+            );
+        }
+
+        match bus_main_dest[bus_idx] {
+            Some(dst_idx) => {
+                let (dst_left, dst_right) = &mut bus_buffers[dst_idx];
+                add_buffer(dst_left, dst_right, &left, &right);
+            }
+            None => add_buffer(&mut master_left, &mut master_right, &left, &right),
         }
     }
 
@@ -321,6 +769,15 @@ fn compile_song_internal(
             &sidechain_refs,
         );
     }
+    apply_channel_strip(
+        &mut master_left,
+        &mut master_right,
+        song.master_gain_db,
+        song.master_pan,
+        &master_automation,
+        sample_rate,
+        sec_per_beat,
+    );
 
     let full_mix = RenderedAudio {
         sample_rate,

@@ -12,8 +12,9 @@ pub use graph::{
     export_wav, read_wav_loop_points,
 };
 pub use model::{
-    Adsr, Clip, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig,
-    LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, Song, Track, UnisonConfig, Waveform,
+    Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Clip, FilterEnvelope,
+    FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent,
+    Pattern, PitchEnvelope, SampleZone, SendTap, Song, Track, UnisonConfig, Waveform,
 };
 pub use prelint::{
     Archetype, AuditSeverity, ManifestAudit, PreLintFinding, analyze_manifest,

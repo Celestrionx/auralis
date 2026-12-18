@@ -1,6 +1,54 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationCurve {
+    #[default]
+    Linear,
+    Step,
+    Smooth,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SendTap {
+    #[default]
+    PostFader,
+    PreFader,
+}
+
+fn is_post_fader_send(tap: &SendTap) -> bool {
+    matches!(tap, SendTap::PostFader)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AutomationTarget {
+    GainDb,
+    Pan,
+    Send { bus: String },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct AutomationPoint {
+    pub beat: f32,
+    pub value: f32,
+    #[serde(default)]
+    pub curve: AutomationCurve,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AutomationLane {
+    pub target: AutomationTarget,
+    #[serde(default)]
+    pub points: Vec<AutomationPoint>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Song {
     pub tempo: f32,
@@ -11,6 +59,12 @@ pub struct Song {
     pub loop_points: Option<LoopPoints>,
     #[serde(default)]
     pub master_fx: Vec<FxConfig>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub master_gain_db: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub master_pan: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub master_automation: Vec<AutomationLane>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<Bus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -26,6 +80,9 @@ impl Default for Song {
             sample_rate: Some(44100),
             loop_points: None,
             master_fx: Vec::new(),
+            master_gain_db: 0.0,
+            master_pan: 0.0,
+            master_automation: Vec::new(),
             buses: Vec::new(),
             patterns: BTreeMap::new(),
             tracks: Vec::new(),
@@ -64,6 +121,14 @@ pub struct Track {
     pub instrument: InstrumentConfig,
     #[serde(default)]
     pub fx: Vec<FxConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gain_db: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<AutomationLane>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<Send>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -77,12 +142,24 @@ pub struct Bus {
     pub id: String,
     #[serde(default)]
     pub fx: Vec<FxConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<Send>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gain_db: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<AutomationLane>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Send {
     pub bus: String,
     pub amount: f32,
+    #[serde(default, skip_serializing_if = "is_post_fader_send")]
+    pub tap: SendTap,
 }
 
 fn shift_midi(note: u8, delta: i8) -> u8 {
