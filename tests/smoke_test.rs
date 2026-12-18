@@ -27,6 +27,7 @@ fn test_manifest_roundtrip() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 140.0,
         time_signature: (3, 4),
@@ -87,6 +88,7 @@ fn test_soundfont_manifest_roundtrip_and_fallback() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -138,6 +140,7 @@ fn test_real_soundfont_synthesis() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 100.0,
         time_signature: (4, 4),
@@ -190,6 +193,7 @@ fn test_percussion_synthesis() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -289,6 +293,7 @@ fn test_stereo_panning_and_chords() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -382,6 +387,7 @@ fn test_seamless_loop_metadata_export_and_read() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -453,6 +459,7 @@ fn test_portamento_glide_and_phase_continuity() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -516,6 +523,7 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -576,6 +584,7 @@ fn test_tempo_delay_and_schroeder_reverb_spatial() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -700,6 +709,7 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 130.0,
         tracks: vec![Track {
@@ -730,6 +740,7 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 130.0,
         patterns,
@@ -819,6 +830,7 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         patterns,
         tracks: vec![track],
@@ -835,6 +847,7 @@ fn test_pattern_missing_graceful_fallback() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tracks: vec![Track {
             output: None,
@@ -939,6 +952,7 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1087,6 +1101,7 @@ fn test_sidechain_ducking_attenuation() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![dry_pad],
@@ -1096,6 +1111,7 @@ fn test_sidechain_ducking_attenuation() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![kick_track, pad_track],
@@ -1123,6 +1139,7 @@ fn test_sidechain_ducking_attenuation() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
@@ -1206,6 +1223,7 @@ fn test_compressor_and_stereo_width_mid_side() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
@@ -1348,6 +1366,7 @@ fn test_compile_stems_parity_and_loop_markers() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1442,6 +1461,7 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1496,6 +1516,7 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
@@ -1599,6 +1620,7 @@ fn test_soundfont_pitch_bend_and_cc64_sustain() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1651,6 +1673,7 @@ fn test_bandpass_and_filter_sweep() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1725,6 +1748,7 @@ fn test_per_note_filter_envelope_pluck() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1789,6 +1813,7 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1827,6 +1852,7 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1870,6 +1896,7 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1936,6 +1963,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -2185,6 +2213,7 @@ fn test_portable_asset_resolution_and_missing_asset_lint() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -2262,6 +2291,7 @@ fn test_bandlimited_oscillator_alias_suppression() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 60.0,
         sample_rate: Some(44100),
@@ -2436,6 +2466,7 @@ fn test_velocity_and_keytrack_filter_modulation() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 120.0,
         sample_rate: Some(44100),
@@ -2507,6 +2538,7 @@ fn test_quality_floor_determinism_bit_parity() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo: 132.0,
         sample_rate: Some(44100),
@@ -2584,6 +2616,7 @@ fn make_tone_song(
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -3397,6 +3430,7 @@ fn sampler_song(zones: Vec<SampleZone>, events: Vec<NoteEvent>) -> Song {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -3494,6 +3528,7 @@ fn test_sampler_single_zone_matches_sample_and_serde_defaults() {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -4492,4 +4527,184 @@ fn test_prelint_unknown_routing_and_automation_targets() {
     assert_eq!(count("UNKNOWN_ROUTING_TARGET"), 2);
     assert_eq!(count("UNKNOWN_SEND_BUS"), 2);
     assert_eq!(count("UNKNOWN_AUTOMATION_TARGET"), 3);
+}
+
+#[test]
+fn test_bs1770_lufs_true_peak_and_lra_telemetry() {
+    let sr = 44100u32;
+    let frames = sr as usize * 4;
+    // 997 Hz mono sine at -23.0 dBFS RMS (amp = sqrt(2) * 10^(-23/20))
+    let amp = std::f32::consts::SQRT_2 * 10.0_f32.powf(-23.0 / 20.0);
+    let mono_sine: Vec<f32> = (0..frames)
+        .map(|i| amp * (2.0 * PI * 997.0 * i as f32 / sr as f32).sin())
+        .collect();
+    let t_mono = analyze_audio(&mono_sine, sr, 1, None);
+    assert!(
+        (t_mono.integrated_lufs - (-23.0)).abs() < 0.25,
+        "Expected ~-23.0 LUFS for mono 997 Hz -23 dBFS RMS sine, got {}",
+        t_mono.integrated_lufs
+    );
+    assert!(
+        (t_mono.short_term_max_lufs - (-23.0)).abs() < 0.25,
+        "Expected ~-23.0 short-term LUFS, got {}",
+        t_mono.short_term_max_lufs
+    );
+    assert!(
+        t_mono.lra_lu < 0.5,
+        "Steady sine LRA should be <0.5 LU, got {}",
+        t_mono.lra_lu
+    );
+
+    // Dynamic stereo signal: 3.5s quiet (-28 dBFS) + 3.5s loud (-10 dBFS) -> large LRA
+    let half = sr as usize * 7 / 2;
+    let mut dynamic_stereo = Vec::with_capacity(half * 4);
+    for i in 0..half {
+        let s = 0.04 * (2.0 * PI * 440.0 * i as f32 / sr as f32).sin();
+        dynamic_stereo.push(s);
+        dynamic_stereo.push(s);
+    }
+    for i in 0..half {
+        let s = 0.35 * (2.0 * PI * 440.0 * i as f32 / sr as f32).sin();
+        dynamic_stereo.push(s);
+        dynamic_stereo.push(s);
+    }
+    let t_dyn = analyze_audio(&dynamic_stereo, sr, 2, None);
+    assert!(
+        t_dyn.lra_lu > 5.0,
+        "Dynamic mix should have LRA > 5.0 LU, got {}",
+        t_dyn.lra_lu
+    );
+
+    // Inter-sample peak > 0 dBTP while sample peak stays < 0.999
+    let sr_tp = 48000u32;
+    let freq_tp = sr_tp as f32 / 4.0;
+    let phase = PI / 4.0;
+    let mut intersample = Vec::with_capacity(sr_tp as usize);
+    for i in 0..sr_tp as usize {
+        // Peak sample = 0.92 * sin(pi/4 + n*pi/2) = +/- 0.6505, true peak = 0.92 -> wait: scale 1.25 * 0.707 = 0.884 sample peak, 1.25 true peak!
+        let s = 1.20 * (2.0 * PI * freq_tp * i as f32 / sr_tp as f32 + phase).sin();
+        intersample.push(s);
+        intersample.push(s);
+    }
+    let t_isp = analyze_audio(&intersample, sr_tp, 2, None);
+    assert!(!t_isp.is_clipping, "Sample peak should be < 0.999");
+    assert!(
+        t_isp.true_peak_dbtp > 0.5,
+        "Expected inter-sample true peak > 0.5 dBTP, got {}",
+        t_isp.true_peak_dbtp
+    );
+    assert!(
+        t_isp
+            .diagnostics
+            .contains(&"TRUE_PEAK_CLIPPING".to_string()),
+        "Expected TRUE_PEAK_CLIPPING diagnostic, got {:?}",
+        t_isp.diagnostics
+    );
+}
+
+#[test]
+fn test_limiter_ceiling_and_master_target_lufs() {
+    // 1. Limiter enforces true-peak ceiling under heavy drive and stays deterministic
+    let hot_song = make_tone_song(
+        69,
+        2.0,
+        vec![FxConfig::Gain { gain_db: 12.0 }],
+        vec![],
+        vec![],
+        vec![FxConfig::Limiter {
+            ceiling_dbtp: -1.5,
+            release_sec: 0.08,
+            lookahead_ms: 5.0,
+            gain_db: 6.0,
+        }],
+    );
+    let rendered_a = compile_song(&hot_song);
+    let rendered_b = compile_song(&hot_song);
+    assert_eq!(rendered_a.samples, rendered_b.samples);
+    let tel_hot = analyze_audio(
+        &rendered_a.samples,
+        rendered_a.sample_rate,
+        rendered_a.channels,
+        None,
+    );
+    assert!(
+        tel_hot.true_peak_dbtp <= -1.48,
+        "Limiter violated -1.5 dBTP ceiling: {} dBTP",
+        tel_hot.true_peak_dbtp
+    );
+    assert!(!tel_hot.is_clipping);
+    assert!(
+        !tel_hot
+            .diagnostics
+            .contains(&"TRUE_PEAK_CLIPPING".to_string())
+    );
+
+    // 2. master_target_lufs trims to target LUFS while protecting -1.0 dBTP true peak
+    let mut target_song = make_tone_song(60, 2.0, vec![], vec![], vec![], vec![]);
+    target_song.tracks[0].events[0].velocity = 0.25;
+    target_song.master_target_lufs = Some(-14.0);
+    let target_rendered = compile_song(&target_song);
+    let tel_target = analyze_audio(
+        &target_rendered.samples,
+        target_rendered.sample_rate,
+        target_rendered.channels,
+        None,
+    );
+    assert!(
+        (tel_target.integrated_lufs - (-14.0)).abs() < 0.6,
+        "Expected ~-14.0 LUFS, got {}",
+        tel_target.integrated_lufs
+    );
+    assert!(
+        tel_target.true_peak_dbtp <= -0.98,
+        "Target LUFS safety limiter exceeded -1.0 dBTP: {}",
+        tel_target.true_peak_dbtp
+    );
+
+    // 3. Serde defaults & legacy JSON parity
+    let parsed_lim: FxConfig =
+        serde_json::from_str(r#"{"type":"limiter"}"#).expect("parse default limiter");
+    assert_eq!(
+        parsed_lim,
+        FxConfig::Limiter {
+            ceiling_dbtp: -1.0,
+            release_sec: 0.1,
+            lookahead_ms: 5.0,
+            gain_db: 0.0,
+        }
+    );
+    let mut clean_song = make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]);
+    clean_song.master_target_lufs = None;
+    let json_val = serde_json::to_value(&clean_song).expect("serialize song");
+    assert!(json_val.get("master_target_lufs").is_none());
+
+    // 4. PreLint recognizes Limiter as valid master_fx dynamics
+    let mut multi = make_tone_song(
+        60,
+        1.0,
+        vec![],
+        vec![],
+        vec![],
+        vec![FxConfig::Limiter {
+            ceiling_dbtp: -1.0,
+            release_sec: 0.1,
+            lookahead_ms: 5.0,
+            gain_db: 0.0,
+        }],
+    );
+    let t2 = multi.tracks[0].clone();
+    let mut t3 = multi.tracks[0].clone();
+    t3.id = "t3".to_string();
+    let mut t2b = t2;
+    t2b.id = "t2".to_string();
+    multi.tracks.push(t2b);
+    multi.tracks.push(t3);
+    let audit = analyze_manifest(&multi);
+    assert!(
+        !audit
+            .findings
+            .iter()
+            .any(|f| f.code == "MISSING_MASTER_DYNAMICS"),
+        "Limiter should satisfy MISSING_MASTER_DYNAMICS"
+    );
 }

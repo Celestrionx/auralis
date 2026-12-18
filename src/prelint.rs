@@ -415,17 +415,20 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
     }
 
     if song.tracks.len() >= 3
-        && !song
-            .master_fx
-            .iter()
-            .any(|fx| matches!(fx, FxConfig::SoftClip | FxConfig::Compressor { .. }))
+        && !song.master_fx.iter().any(|fx| {
+            matches!(
+                fx,
+                FxConfig::SoftClip | FxConfig::Compressor { .. } | FxConfig::Limiter { .. }
+            )
+        })
     {
         findings.push(PreLintFinding {
             code: "MISSING_MASTER_DYNAMICS".to_string(),
             severity: AuditSeverity::Warning,
             track_id: None,
-            message: "Multi-track mix has no SoftClip or Compressor on `master_fx`.".to_string(),
-            fix_hint: "Add `{\"type\": \"softclip\"}` or `Compressor` in `master_fx` to prevent summed peak clipping.".to_string(),
+            message: "Multi-track mix has no SoftClip, Compressor, or Limiter on `master_fx`."
+                .to_string(),
+            fix_hint: "Add `{\"type\": \"limiter\"}`, `{\"type\": \"softclip\"}`, or `Compressor` in `master_fx` to prevent summed peak clipping.".to_string(),
         });
     }
 
@@ -593,6 +596,7 @@ fn build_synthwave(tempo: f32) -> Song {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -904,6 +908,7 @@ fn build_ambient(tempo: f32) -> Song {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1115,6 +1120,7 @@ fn build_drill(tempo: f32) -> Song {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1322,6 +1328,7 @@ fn build_orchestral(tempo: f32) -> Song {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1431,6 +1438,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
         master_gain_db: 0.0,
         master_pan: 0.0,
         master_automation: Vec::new(),
+        master_target_lufs: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),

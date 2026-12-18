@@ -13,6 +13,16 @@ pub struct AudioTelemetry {
     pub rms_dbfs: f32,
     #[serde(default)]
     pub crest_factor_db: f32,
+    #[serde(default)]
+    pub true_peak_dbtp: f32,
+    #[serde(default)]
+    pub integrated_lufs: f32,
+    #[serde(default)]
+    pub short_term_max_lufs: f32,
+    #[serde(default)]
+    pub momentary_max_lufs: f32,
+    #[serde(default)]
+    pub lra_lu: f32,
     pub is_clipping: bool,
     #[serde(default)]
     pub stereo_correlation: Option<f32>,
@@ -168,6 +178,7 @@ fn analyze_sections(
 
 fn build_diagnostics(
     is_clipping: bool,
+    true_peak_dbtp: f32,
     rms_dbfs: f32,
     crest_factor_db: f32,
     stereo_correlation: Option<f32>,
@@ -177,6 +188,8 @@ fn build_diagnostics(
     let mut flags = Vec::new();
     if is_clipping {
         flags.push("CLIPPING_DETECTED".to_string());
+    } else if true_peak_dbtp > 0.0 {
+        flags.push("TRUE_PEAK_CLIPPING".to_string());
     }
     if rms_dbfs > -40.0 && spectral_bands.sub_bass_ratio > 0.65 {
         flags.push("SUB_BASS_DOMINANT".to_string());
@@ -222,6 +235,11 @@ pub fn analyze_audio(
             rms_amplitude: 0.0,
             rms_dbfs: -96.0,
             crest_factor_db: 0.0,
+            true_peak_dbtp: -96.0,
+            integrated_lufs: -96.0,
+            short_term_max_lufs: -96.0,
+            momentary_max_lufs: -96.0,
+            lra_lu: 0.0,
             is_clipping: false,
             stereo_correlation: None,
             side_to_mid_ratio: None,
@@ -239,12 +257,38 @@ pub fn analyze_audio(
     let (peak, peak_dbfs, rms, rms_dbfs, crest_factor_db) = compute_level_metrics(samples);
     let (stereo_correlation, side_to_mid_ratio) = compute_stereo_metrics(samples, ch);
 
-    let mono_samples: Vec<f32> = if ch == 2 {
+    let (left, right, mono_samples): (Vec<f32>, Vec<f32>, Vec<f32>) = if ch == 2 {
         let (pairs, _) = samples.as_chunks::<2>();
-        pairs.iter().map(|c| (c[0] + c[1]) * 0.5).collect()
+        let mut l = Vec::with_capacity(pairs.len());
+        let mut r = Vec::with_capacity(pairs.len());
+        let mut m = Vec::with_capacity(pairs.len());
+        for c in pairs {
+            l.push(c[0]);
+            r.push(c[1]);
+            m.push((c[0] + c[1]) * 0.5);
+        }
+        (l, r, m)
     } else {
-        samples.to_vec()
+        (samples.to_vec(), Vec::new(), samples.to_vec())
     };
+
+    let true_peak_amp = if ch == 2 {
+        let tp_l = channel_true_peaks_4x(&left);
+        let tp_r = channel_true_peaks_4x(&right);
+        tp_l.into_iter()
+            .zip(tp_r)
+            .fold(0.0_f32, |acc, (a, b)| acc.max(a.max(b)))
+    } else {
+        channel_true_peaks_4x(&left)
+            .into_iter()
+            .fold(0.0_f32, f32::max)
+    };
+    let true_peak_dbtp = amplitude_to_dbfs(true_peak_amp);
+    let loudness = measure_loudness_bs1770(
+        &left,
+        if ch == 2 { Some(&right) } else { None },
+        sample_rate,
+    );
 
     let spectral_bands = calculate_spectral_bands(&mono_samples, sample_rate);
     let frames = samples.len() / ch;
@@ -252,6 +296,7 @@ pub fn analyze_audio(
     let is_clipping = peak >= 0.999;
     let diagnostics = build_diagnostics(
         is_clipping,
+        true_peak_dbtp,
         rms_dbfs,
         crest_factor_db,
         stereo_correlation,
@@ -276,6 +321,11 @@ pub fn analyze_audio(
         rms_amplitude: rms,
         rms_dbfs,
         crest_factor_db,
+        true_peak_dbtp,
+        integrated_lufs: loudness.integrated_lufs,
+        short_term_max_lufs: loudness.short_term_max_lufs,
+        momentary_max_lufs: loudness.momentary_max_lufs,
+        lra_lu: loudness.lra_lu,
         is_clipping,
         stereo_correlation,
         side_to_mid_ratio,
@@ -360,4 +410,301 @@ fn calculate_spectral_bands(samples: &[f32], sample_rate: u32) -> SpectralEnergy
             high_ratio: high_energy / total,
         }
     }
+}
+
+/// Computes per-frame 4x oversampled true-peak amplitude for a single channel
+/// using a 12-tap windowed-sinc polyphase FIR interpolator.
+pub(crate) fn channel_true_peaks_4x(samples: &[f32]) -> Vec<f32> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    const HALF: isize = 5;
+    let taps = polyphase_4x_taps();
+    let n = samples.len();
+    let mut out = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let mut frame_peak = samples[i].abs();
+        for phase_taps in &taps[1..] {
+            let mut acc = 0.0_f32;
+            let base = i as isize - HALF;
+            for (k, &coeff) in phase_taps.iter().enumerate() {
+                let idx = base + k as isize;
+                if idx >= 0 && (idx as usize) < n {
+                    acc += samples[idx as usize] * coeff;
+                }
+            }
+            frame_peak = frame_peak.max(acc.abs());
+        }
+        out.push(frame_peak);
+    }
+    out
+}
+
+fn polyphase_4x_taps() -> [[f32; 12]; 4] {
+    let mut table = [[0.0_f32; 12]; 4];
+    table[0][5] = 1.0;
+
+    let half_span = 6.0_f64;
+    for (phase, row) in table.iter_mut().enumerate().skip(1) {
+        let frac = phase as f64 * 0.25;
+        let mut sum = 0.0_f64;
+        let mut weights = [0.0_f64; 12];
+        for (k, slot) in weights.iter_mut().enumerate() {
+            let offset = (k as f64 - 5.0) - frac;
+            let x = std::f64::consts::PI * offset;
+            let sinc = if offset.abs() < 1e-9 {
+                1.0
+            } else {
+                x.sin() / x
+            };
+            // Blackman-Harris-style cosine window across [-6, +6]
+            let w_pos = (offset + half_span) / (2.0 * half_span);
+            let win = if (0.0..=1.0).contains(&w_pos) {
+                let p = 2.0 * std::f64::consts::PI * w_pos;
+                0.42 - 0.5 * p.cos() + 0.08 * (2.0 * p).cos()
+            } else {
+                0.0
+            };
+            *slot = sinc * win;
+            sum += *slot;
+        }
+        let inv = if sum.abs() > 1e-12 { 1.0 / sum } else { 1.0 };
+        for (dst, &w) in row.iter_mut().zip(weights.iter()) {
+            *dst = (w * inv) as f32;
+        }
+    }
+    table
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LoudnessSummary {
+    integrated_lufs: f32,
+    short_term_max_lufs: f32,
+    momentary_max_lufs: f32,
+    lra_lu: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Biquad64 {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+impl Biquad64 {
+    fn new(b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) -> Self {
+        Self {
+            b0,
+            b1,
+            b2,
+            a1,
+            a2,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+fn k_weight_stages(sample_rate: u32) -> (Biquad64, Biquad64) {
+    let fs = sample_rate.max(8000) as f64;
+    // ITU-R BS.1770-4 Stage 1 high-shelf pre-filter
+    let f0_1 = 1681.974450955533_f64;
+    let g_1 = 3.999843853973347_f64;
+    let q_1 = 0.7071752369554196_f64;
+    let k1 = (std::f64::consts::PI * f0_1 / fs).tan();
+    let vh = 10.0_f64.powf(g_1 / 20.0);
+    let vb = vh.powf(0.4996667741545416);
+    let a0_1 = 1.0 + k1 / q_1 + k1 * k1;
+    let stage1 = Biquad64::new(
+        (vh + vb * k1 / q_1 + k1 * k1) / a0_1,
+        2.0 * (k1 * k1 - vh) / a0_1,
+        (vh - vb * k1 / q_1 + k1 * k1) / a0_1,
+        2.0 * (k1 * k1 - 1.0) / a0_1,
+        (1.0 - k1 / q_1 + k1 * k1) / a0_1,
+    );
+
+    // ITU-R BS.1770-4 Stage 2 RLB high-pass filter
+    let f0_2 = 38.13547087602444_f64;
+    let q_2 = 0.5003270373238773_f64;
+    let k2 = (std::f64::consts::PI * f0_2 / fs).tan();
+    let a0_2 = 1.0 + k2 / q_2 + k2 * k2;
+    let stage2 = Biquad64::new(
+        1.0,
+        -2.0,
+        1.0,
+        2.0 * (k2 * k2 - 1.0) / a0_2,
+        (1.0 - k2 / q_2 + k2 * k2) / a0_2,
+    );
+    (stage1, stage2)
+}
+
+#[inline]
+fn energy_to_lufs(mean_sq: f64) -> f32 {
+    if mean_sq <= 1e-10 {
+        -96.0
+    } else {
+        (-0.691 + 10.0 * mean_sq.log10()).max(-96.0) as f32
+    }
+}
+
+fn block_lufs_energies(prefix_sq: &[f64], win_frames: usize, hop_frames: usize) -> Vec<(f64, f32)> {
+    let n = prefix_sq.len().saturating_sub(1);
+    if n < win_frames || win_frames == 0 {
+        return Vec::new();
+    }
+    let mut blocks = Vec::with_capacity((n - win_frames) / hop_frames + 1);
+    let mut start = 0usize;
+    while start + win_frames <= n {
+        let mean_sq = (prefix_sq[start + win_frames] - prefix_sq[start]) / win_frames as f64;
+        blocks.push((mean_sq, energy_to_lufs(mean_sq)));
+        start += hop_frames;
+    }
+    blocks
+}
+
+fn measure_loudness_bs1770(
+    left: &[f32],
+    right: Option<&[f32]>,
+    sample_rate: u32,
+) -> LoudnessSummary {
+    let n = left.len();
+    if n == 0 {
+        return LoudnessSummary {
+            integrated_lufs: -96.0,
+            short_term_max_lufs: -96.0,
+            momentary_max_lufs: -96.0,
+            lra_lu: 0.0,
+        };
+    }
+
+    let (mut l1, mut l2) = k_weight_stages(sample_rate);
+    let (mut r1, mut r2) = k_weight_stages(sample_rate);
+    let mut prefix_sq = Vec::with_capacity(n + 1);
+    prefix_sq.push(0.0_f64);
+
+    match right {
+        Some(r_buf) => {
+            for (&ls, &rs) in left.iter().zip(r_buf.iter()) {
+                let lk = l2.process(l1.process(ls as f64));
+                let rk = r2.process(r1.process(rs as f64));
+                let acc = prefix_sq.last().copied().unwrap_or(0.0) + lk * lk + rk * rk;
+                prefix_sq.push(acc);
+            }
+        }
+        None => {
+            for &ls in left {
+                let lk = l2.process(l1.process(ls as f64));
+                let acc = prefix_sq.last().copied().unwrap_or(0.0) + lk * lk;
+                prefix_sq.push(acc);
+            }
+        }
+    }
+
+    let sr = sample_rate.max(8000) as f64;
+    let hop = ((sr * 0.1).round() as usize).max(1);
+    let mom_win = ((sr * 0.4).round() as usize).max(1);
+    let st_win = ((sr * 3.0).round() as usize).max(1);
+
+    let whole_mean_sq = prefix_sq[n] / n as f64;
+    let whole_lufs = energy_to_lufs(whole_mean_sq);
+
+    let mom_blocks = block_lufs_energies(&prefix_sq, mom_win, hop);
+    let momentary_max_lufs = if mom_blocks.is_empty() {
+        whole_lufs
+    } else {
+        mom_blocks.iter().map(|&(_, l)| l).fold(-96.0_f32, f32::max)
+    };
+
+    let integrated_lufs = if mom_blocks.is_empty() {
+        if whole_lufs > -70.0 {
+            whole_lufs
+        } else {
+            -96.0
+        }
+    } else {
+        let abs_gated: Vec<(f64, f32)> = mom_blocks
+            .iter()
+            .copied()
+            .filter(|&(_, l)| l > -70.0)
+            .collect();
+        if abs_gated.is_empty() {
+            -96.0
+        } else {
+            let abs_mean = abs_gated.iter().map(|&(e, _)| e).sum::<f64>() / abs_gated.len() as f64;
+            let rel_thresh = energy_to_lufs(abs_mean) - 10.0;
+            let rel_gated: Vec<f64> = abs_gated
+                .iter()
+                .filter(|&&(_, l)| l > rel_thresh)
+                .map(|&(e, _)| e)
+                .collect();
+            if rel_gated.is_empty() {
+                energy_to_lufs(abs_mean)
+            } else {
+                energy_to_lufs(rel_gated.iter().sum::<f64>() / rel_gated.len() as f64)
+            }
+        }
+    };
+
+    let st_blocks = block_lufs_energies(&prefix_sq, st_win, hop);
+    let (short_term_max_lufs, lra_lu) = if st_blocks.is_empty() {
+        (
+            if whole_lufs > -70.0 {
+                whole_lufs
+            } else {
+                -96.0
+            },
+            0.0,
+        )
+    } else {
+        let st_max = st_blocks.iter().map(|&(_, l)| l).fold(-96.0_f32, f32::max);
+        let abs_st: Vec<(f64, f32)> = st_blocks
+            .iter()
+            .copied()
+            .filter(|&(_, l)| l > -70.0)
+            .collect();
+        let lra = if abs_st.len() < 2 {
+            0.0
+        } else {
+            let abs_mean = abs_st.iter().map(|&(e, _)| e).sum::<f64>() / abs_st.len() as f64;
+            let rel_thresh = energy_to_lufs(abs_mean) - 20.0;
+            let mut gated_lufs: Vec<f32> = abs_st
+                .into_iter()
+                .filter(|&(_, l)| l > rel_thresh)
+                .map(|(_, l)| l)
+                .collect();
+            if gated_lufs.len() < 2 {
+                0.0
+            } else {
+                gated_lufs.sort_by(|a, b| a.total_cmp(b));
+                let idx10 = ((gated_lufs.len() - 1) as f32 * 0.10).round() as usize;
+                let idx95 = ((gated_lufs.len() - 1) as f32 * 0.95).round() as usize;
+                (gated_lufs[idx95] - gated_lufs[idx10]).max(0.0)
+            }
+        };
+        (st_max, lra)
+    };
+
+    LoudnessSummary {
+        integrated_lufs,
+        short_term_max_lufs,
+        momentary_max_lufs,
+        lra_lu,
+    }
+}
+
+pub(crate) fn measure_integrated_lufs_lr(left: &[f32], right: &[f32], sample_rate: u32) -> f32 {
+    measure_loudness_bs1770(left, Some(right), sample_rate).integrated_lufs
 }

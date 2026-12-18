@@ -778,6 +778,12 @@ fn compile_song_internal(
         sample_rate,
         sec_per_beat,
     );
+    apply_master_target_lufs(
+        &mut master_left,
+        &mut master_right,
+        song.master_target_lufs,
+        sample_rate,
+    );
 
     let full_mix = RenderedAudio {
         sample_rate,
@@ -1879,7 +1885,129 @@ fn apply_stereo_fx(
                     },
                 );
             }
+            FxConfig::Limiter {
+                ceiling_dbtp,
+                release_sec,
+                lookahead_ms,
+                gain_db,
+            } => {
+                apply_lookahead_limiter(
+                    left,
+                    right,
+                    sample_rate,
+                    *ceiling_dbtp,
+                    *release_sec,
+                    *lookahead_ms,
+                    *gain_db,
+                );
+            }
         }
+    }
+}
+
+fn apply_master_target_lufs(
+    left: &mut [f32],
+    right: &mut [f32],
+    target_lufs: Option<f32>,
+    sample_rate: u32,
+) {
+    let Some(target) = target_lufs else {
+        return;
+    };
+    if !target.is_finite() {
+        eprintln!("Warning: ignoring non-finite master_target_lufs ({target})");
+        return;
+    }
+    let clamped_target = target.clamp(-36.0, -4.0);
+    let current_lufs = crate::telemetry::measure_integrated_lufs_lr(left, right, sample_rate);
+    if current_lufs <= -70.0 {
+        return;
+    }
+    let trim_db = (clamped_target - current_lufs).clamp(-24.0, 24.0);
+    apply_lookahead_limiter(left, right, sample_rate, -1.0, 0.1, 5.0, trim_db);
+}
+
+fn apply_lookahead_limiter(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    ceiling_dbtp: f32,
+    release_sec: f32,
+    lookahead_ms: f32,
+    gain_db: f32,
+) {
+    let n = left.len().min(right.len());
+    if n == 0 {
+        return;
+    }
+    let ceil_db = if ceiling_dbtp.is_finite() {
+        ceiling_dbtp.clamp(-24.0, 0.0)
+    } else {
+        -1.0
+    };
+    let ceiling = 10.0_f32.powf(ceil_db / 20.0);
+    let rel = if release_sec.is_finite() {
+        release_sec.clamp(0.005, 2.0)
+    } else {
+        0.1
+    };
+    let lookahead_frames = if lookahead_ms.is_finite() {
+        ((lookahead_ms.clamp(0.5, 20.0) * 0.001 * sample_rate.max(1) as f32).round() as usize)
+            .max(1)
+    } else {
+        ((0.005 * sample_rate.max(1) as f32).round() as usize).max(1)
+    };
+    let drive_db = if gain_db.is_finite() {
+        gain_db.clamp(-24.0, 24.0)
+    } else {
+        0.0
+    };
+    if drive_db != 0.0 {
+        let drive = 10.0_f32.powf(drive_db / 20.0);
+        for sample in left[..n].iter_mut().chain(right[..n].iter_mut()) {
+            *sample *= drive;
+        }
+    }
+
+    let tp_l = crate::telemetry::channel_true_peaks_4x(&left[..n]);
+    let tp_r = crate::telemetry::channel_true_peaks_4x(&right[..n]);
+
+    let mut req = Vec::with_capacity(n);
+    for i in 0..n {
+        let tp = tp_l[i].max(tp_r[i]);
+        req.push(if tp > ceiling { ceiling / tp } else { 1.0 });
+    }
+
+    // Hold each peak's minimum gain across the 12-tap FIR half-width (+/-6 frames)
+    // so post-gain 4x true-peak interpolation stays strictly <= ceiling.
+    const FIR_PAD: usize = 6;
+    let mut gain = vec![1.0_f32; n];
+    for (i, g) in gain.iter_mut().enumerate() {
+        let lo = i.saturating_sub(FIR_PAD);
+        let hi = (i + FIR_PAD).min(n - 1);
+        *g = req[lo..=hi].iter().copied().fold(1.0_f32, f32::min);
+    }
+
+    // Smooth lookahead pre-attack ramp (backward scan)
+    let look_f = lookahead_frames as f32;
+    for i in (0..n.saturating_sub(1)).rev() {
+        if gain[i] > gain[i + 1] {
+            let step = (1.0 - gain[i + 1]) / look_f;
+            gain[i] = gain[i].min(gain[i + 1] + step);
+        }
+    }
+
+    // Smooth exponential release (forward scan)
+    let rel_coeff = (-1.0 / (rel * sample_rate.max(1) as f32)).exp();
+    for i in 1..n {
+        let released = 1.0 - rel_coeff * (1.0 - gain[i - 1]);
+        gain[i] = gain[i].min(released);
+    }
+
+    for i in 0..n {
+        let g = gain[i];
+        left[i] *= g;
+        right[i] *= g;
     }
 }
 

@@ -65,6 +65,8 @@ pub struct Song {
     pub master_pan: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub master_automation: Vec<AutomationLane>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_target_lufs: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<Bus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -83,6 +85,7 @@ impl Default for Song {
             master_gain_db: 0.0,
             master_pan: 0.0,
             master_automation: Vec::new(),
+            master_target_lufs: None,
             buses: Vec::new(),
             patterns: BTreeMap::new(),
             tracks: Vec::new(),
@@ -576,4 +579,26 @@ pub enum FxConfig {
         #[serde(default)]
         mode: FilterSweepMode,
     },
+    Limiter {
+        #[serde(default = "default_limiter_ceiling_dbtp")]
+        ceiling_dbtp: f32,
+        #[serde(default = "default_limiter_release_sec")]
+        release_sec: f32,
+        #[serde(default = "default_limiter_lookahead_ms")]
+        lookahead_ms: f32,
+        #[serde(default)]
+        gain_db: f32,
+    },
+}
+
+fn default_limiter_ceiling_dbtp() -> f32 {
+    -1.0
+}
+
+fn default_limiter_release_sec() -> f32 {
+    0.1
+}
+
+fn default_limiter_lookahead_ms() -> f32 {
+    5.0
 }
