@@ -1,5 +1,6 @@
 use crate::model::{
-    FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig, NoteEvent, Song, Track,
+    Bus, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig,
+    NoteEvent, Song, Track,
 };
 use crate::sampler::render_sample_track;
 use crate::soundfont::render_soundfont_track;
@@ -124,7 +125,9 @@ fn compile_song_internal(
     }
 
     let has_tail_fx = song.loop_points.is_none()
-        && (has_spatial_fx(&song.master_fx) || song.tracks.iter().any(|t| has_spatial_fx(&t.fx)));
+        && (has_spatial_fx(&song.master_fx)
+            || song.tracks.iter().any(|t| has_spatial_fx(&t.fx))
+            || song.buses.iter().any(|b| has_spatial_fx(&b.fx)));
     let tail_sec = if has_tail_fx { 1.0_f32 } else { 0.1_f32 };
 
     let total_samples = ((total_duration_sec + tail_sec) * sample_rate as f32).ceil() as usize;
@@ -160,6 +163,7 @@ fn compile_song_internal(
         .tracks
         .iter()
         .flat_map(|t| t.fx.iter())
+        .chain(song.buses.iter().flat_map(|b| b.fx.iter()))
         .chain(song.master_fx.iter())
         .filter_map(|fx| match fx {
             FxConfig::Sidechain { source_track, .. } => Some(source_track.as_str()),
@@ -227,6 +231,63 @@ fn compile_song_internal(
     let mut master_left = vec![0.0_f32; total_samples];
     let mut master_right = vec![0.0_f32; total_samples];
     for (left, right) in &track_buffers {
+        for i in 0..total_samples {
+            master_left[i] += left[i];
+            master_right[i] += right[i];
+        }
+    }
+
+    // Send/return buses: first occurrence of each bus id wins; sends tap post-FX track audio.
+    let mut bus_indices: HashMap<&str, usize> = HashMap::new();
+    let mut active_buses: Vec<&Bus> = Vec::new();
+    for bus in &song.buses {
+        if bus_indices.contains_key(bus.id.as_str()) {
+            eprintln!("Warning: Duplicate bus id '{}' ignored", bus.id);
+            continue;
+        }
+        let idx = active_buses.len();
+        bus_indices.insert(bus.id.as_str(), idx);
+        active_buses.push(bus);
+    }
+
+    let mut bus_buffers: Vec<(Vec<f32>, Vec<f32>)> = active_buses
+        .iter()
+        .map(|_| (vec![0.0_f32; total_samples], vec![0.0_f32; total_samples]))
+        .collect();
+
+    for (track, (left, right)) in song.tracks.iter().zip(track_buffers.iter()) {
+        for send in &track.sends {
+            let amount = send.amount.clamp(0.0, 1.0);
+            if amount <= 0.0 {
+                continue;
+            }
+            match bus_indices.get(send.bus.as_str()) {
+                Some(&idx) => {
+                    let (bus_left, bus_right) = &mut bus_buffers[idx];
+                    for i in 0..total_samples {
+                        bus_left[i] += amount * left[i];
+                        bus_right[i] += amount * right[i];
+                    }
+                }
+                None => eprintln!(
+                    "Warning: Track '{}' sends to unknown bus '{}'",
+                    track.id, send.bus
+                ),
+            }
+        }
+    }
+
+    for (bus, (left, right)) in active_buses.iter().zip(bus_buffers.iter_mut()) {
+        if !bus.fx.is_empty() {
+            apply_stereo_fx(
+                left,
+                right,
+                &bus.fx,
+                sample_rate,
+                sec_per_beat,
+                &sidechain_refs,
+            );
+        }
         for i in 0..total_samples {
             master_left[i] += left[i];
             master_right[i] += right[i];
@@ -512,6 +573,57 @@ fn apply_biquad_filter(
     mode: FilterSweepMode,
 ) {
     let (b0, b1, b2, a1, a2) = rbj_biquad_coeffs(sample_rate, cutoff_hz, q, mode);
+    apply_biquad_channel(left, b0, b1, b2, a1, a2);
+    apply_biquad_channel(right, b0, b1, b2, a1, a2);
+}
+
+fn eq_band_coeffs(sample_rate: u32, band: &EqBand) -> (f32, f32, f32, f32, f32) {
+    let nyquist_guard = (sample_rate as f32 * 0.45).max(100.0);
+    let freq = band.freq_hz.clamp(20.0, nyquist_guard);
+    let q = band.q.clamp(0.1, 20.0);
+    let gain_db = band.gain_db.clamp(-36.0, 36.0);
+    let a = 10.0_f32.powf(gain_db / 40.0);
+    let w0 = 2.0 * PI * freq / sample_rate as f32;
+    let cos_w0 = w0.cos();
+    let alpha = w0.sin() / (2.0 * q);
+
+    let (b0, b1, b2, a0, a1, a2) = match band.kind {
+        EqBandKind::Peak => (
+            1.0 + alpha * a,
+            -2.0 * cos_w0,
+            1.0 - alpha * a,
+            1.0 + alpha / a,
+            -2.0 * cos_w0,
+            1.0 - alpha / a,
+        ),
+        EqBandKind::LowShelf => {
+            let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+            (
+                a * ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0),
+                a * ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha),
+                (a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha,
+                -2.0 * ((a - 1.0) + (a + 1.0) * cos_w0),
+                (a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
+            )
+        }
+        EqBandKind::HighShelf => {
+            let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+            (
+                a * ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha),
+                -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0),
+                a * ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha),
+                (a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha,
+                2.0 * ((a - 1.0) - (a + 1.0) * cos_w0),
+                (a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha,
+            )
+        }
+    };
+    (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+}
+
+fn apply_eq_band(left: &mut [f32], right: &mut [f32], sample_rate: u32, band: &EqBand) {
+    let (b0, b1, b2, a1, a2) = eq_band_coeffs(sample_rate, band);
     apply_biquad_channel(left, b0, b1, b2, a1, a2);
     apply_biquad_channel(right, b0, b1, b2, a1, a2);
 }
@@ -920,6 +1032,17 @@ fn apply_stereo_fx(
 ) {
     for fx in fx_list {
         match fx {
+            FxConfig::Eq { bands } => {
+                if bands.len() > 8 {
+                    eprintln!(
+                        "Warning: Eq has {} bands; only the first 8 are applied",
+                        bands.len()
+                    );
+                }
+                for band in bands.iter().take(8) {
+                    apply_eq_band(left, right, sample_rate, band);
+                }
+            }
             FxConfig::Gain { gain_db } => {
                 let linear_gain = 10.0_f32.powf(*gain_db / 20.0);
                 for (l, r) in left.iter_mut().zip(right.iter_mut()) {

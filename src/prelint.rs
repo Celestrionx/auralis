@@ -464,6 +464,7 @@ fn build_synthwave(tempo: f32) -> Song {
     );
 
     Song {
+        buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -484,6 +485,7 @@ fn build_synthwave(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "kick".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -513,6 +515,7 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "analog_bass".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sawtooth,
@@ -570,6 +573,7 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "wide_pad".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sawtooth,
@@ -629,6 +633,7 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "fm_arp".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
@@ -684,6 +689,7 @@ fn build_synthwave(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "hihat".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Noise,
@@ -746,6 +752,7 @@ fn build_ambient(tempo: f32) -> Song {
     );
 
     Song {
+        buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -757,6 +764,7 @@ fn build_ambient(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "sub_swell".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
@@ -782,6 +790,7 @@ fn build_ambient(tempo: f32) -> Song {
                 events: vec![note(0.0, 7.8, 38, 0.72), note(8.0, 7.8, 36, 0.60)],
             },
             Track {
+                sends: Vec::new(),
                 id: "nebula_pad".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sawtooth,
@@ -834,6 +843,7 @@ fn build_ambient(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "bell_chime".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -938,6 +948,7 @@ fn build_drill(tempo: f32) -> Song {
     );
 
     Song {
+        buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -949,6 +960,7 @@ fn build_drill(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "kick".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -977,6 +989,7 @@ fn build_drill(tempo: f32) -> Song {
                 ],
             },
             Track {
+                sends: Vec::new(),
                 id: "glide_808".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -1016,6 +1029,7 @@ fn build_drill(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "dark_bell".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
@@ -1060,6 +1074,7 @@ fn build_drill(tempo: f32) -> Song {
                 ],
             },
             Track {
+                sends: Vec::new(),
                 id: "counter_hats".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Noise,
@@ -1121,6 +1136,7 @@ fn build_orchestral(tempo: f32) -> Song {
     let sf2_path = "assets/soundfonts/TimGM6mb.sf2".to_string();
 
     Song {
+        buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -1132,6 +1148,7 @@ fn build_orchestral(tempo: f32) -> Song {
         patterns,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "piano".to_string(),
                 instrument: InstrumentConfig::SoundFont {
                     soundfont_path: sf2_path.clone(),
@@ -1169,6 +1186,7 @@ fn build_orchestral(tempo: f32) -> Song {
                 events: Vec::new(),
             },
             Track {
+                sends: Vec::new(),
                 id: "strings".to_string(),
                 instrument: InstrumentConfig::SoundFont {
                     soundfont_path: sf2_path.clone(),
@@ -1195,6 +1213,7 @@ fn build_orchestral(tempo: f32) -> Song {
                 ],
             },
             Track {
+                sends: Vec::new(),
                 id: "contrabass".to_string(),
                 instrument: InstrumentConfig::SoundFont {
                     soundfont_path: sf2_path,
@@ -1211,6 +1230,7 @@ fn build_orchestral(tempo: f32) -> Song {
 
 fn build_sfx_impact(tempo: f32) -> Song {
     Song {
+        buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -1219,6 +1239,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
         patterns: BTreeMap::new(),
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "transient_crack".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Noise,
@@ -1245,6 +1266,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
                 events: vec![note(0.0, 0.15, 72, 0.92)],
             },
             Track {
+                sends: Vec::new(),
                 id: "sub_thump".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -1268,6 +1290,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
                 events: vec![note(0.0, 0.6, 40, 0.95)],
             },
             Track {
+                sends: Vec::new(),
                 id: "air_tail".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Noise,

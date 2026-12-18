@@ -11,6 +11,8 @@ pub struct Song {
     pub loop_points: Option<LoopPoints>,
     #[serde(default)]
     pub master_fx: Vec<FxConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<Bus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub patterns: BTreeMap<String, Pattern>,
     pub tracks: Vec<Track>,
@@ -24,6 +26,7 @@ impl Default for Song {
             sample_rate: Some(44100),
             loop_points: None,
             master_fx: Vec::new(),
+            buses: Vec::new(),
             patterns: BTreeMap::new(),
             tracks: Vec::new(),
         }
@@ -62,9 +65,24 @@ pub struct Track {
     #[serde(default)]
     pub fx: Vec<FxConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<Send>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<Clip>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<NoteEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Bus {
+    pub id: String,
+    #[serde(default)]
+    pub fx: Vec<FxConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Send {
+    pub bus: String,
+    pub amount: f32,
 }
 
 fn shift_midi(note: u8, delta: i8) -> u8 {
@@ -318,9 +336,35 @@ fn default_sidechain_release_sec() -> f32 {
     0.15
 }
 
+fn default_eq_band_q() -> f32 {
+    0.707_106_77
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum EqBandKind {
+    LowShelf,
+    Peak,
+    HighShelf,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct EqBand {
+    #[serde(rename = "type")]
+    pub kind: EqBandKind,
+    pub freq_hz: f32,
+    pub gain_db: f32,
+    #[serde(default = "default_eq_band_q")]
+    pub q: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FxConfig {
+    Eq {
+        #[serde(default)]
+        bands: Vec<EqBand>,
+    },
     Gain {
         gain_db: f32,
     },

@@ -4,8 +4,9 @@ use auralis::graph::{
 };
 use auralis::mcp::handle_mcp_request;
 use auralis::model::{
-    Adsr, Clip, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig,
-    LoopPoints, NoteEvent, Pattern, PitchEnvelope, Song, Track, UnisonConfig, Waveform,
+    Adsr, Bus, Clip, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig,
+    InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, Send, Song, Track,
+    UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::resolve_asset_path;
@@ -21,6 +22,7 @@ use std::f32::consts::PI;
 #[test]
 fn test_manifest_roundtrip() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 140.0,
         time_signature: (3, 4),
         sample_rate: Some(48000),
@@ -31,6 +33,7 @@ fn test_manifest_roundtrip() {
         master_fx: Vec::new(),
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "drum_track".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Noise,
@@ -72,6 +75,7 @@ fn test_manifest_roundtrip() {
 #[test]
 fn test_soundfont_manifest_roundtrip_and_fallback() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -79,6 +83,7 @@ fn test_soundfont_manifest_roundtrip_and_fallback() {
         master_fx: Vec::new(),
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "piano_track".to_string(),
             instrument: InstrumentConfig::SoundFont {
                 soundfont_path: "assets/non_existent.sf2".to_string(),
@@ -114,6 +119,7 @@ fn test_real_soundfont_synthesis() {
     }
 
     let song = Song {
+        buses: Vec::new(),
         tempo: 100.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -121,6 +127,7 @@ fn test_real_soundfont_synthesis() {
         master_fx: Vec::new(),
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "grand_piano".to_string(),
             instrument: InstrumentConfig::SoundFont {
                 soundfont_path: sf2_path.to_string(),
@@ -157,6 +164,7 @@ fn test_real_soundfont_synthesis() {
 #[test]
 fn test_percussion_synthesis() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -165,6 +173,7 @@ fn test_percussion_synthesis() {
         patterns: BTreeMap::new(),
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "kick".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -194,6 +203,7 @@ fn test_percussion_synthesis() {
                 }],
             },
             Track {
+                sends: Vec::new(),
                 id: "snare".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Noise,
@@ -242,6 +252,7 @@ fn test_percussion_synthesis() {
 #[test]
 fn test_stereo_panning_and_chords() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -250,6 +261,7 @@ fn test_stereo_panning_and_chords() {
         patterns: BTreeMap::new(),
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "left_chords".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
@@ -277,6 +289,7 @@ fn test_stereo_panning_and_chords() {
                 }],
             },
             Track {
+                sends: Vec::new(),
                 id: "right_lead".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -321,6 +334,7 @@ fn test_stereo_panning_and_chords() {
 #[test]
 fn test_seamless_loop_metadata_export_and_read() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -331,6 +345,7 @@ fn test_seamless_loop_metadata_export_and_read() {
         master_fx: Vec::new(),
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "ambient_loop".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
@@ -383,6 +398,7 @@ fn test_seamless_loop_metadata_export_and_read() {
 #[test]
 fn test_portamento_glide_and_phase_continuity() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -390,6 +406,7 @@ fn test_portamento_glide_and_phase_continuity() {
         master_fx: Vec::new(),
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "glide_bass".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
@@ -437,6 +454,7 @@ fn test_portamento_glide_and_phase_continuity() {
 #[test]
 fn test_resonant_biquad_saturation_and_master_softclip() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -444,6 +462,7 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
         master_fx: vec![FxConfig::SoftClip],
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "hot_synth".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sawtooth,
@@ -488,6 +507,7 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
 #[test]
 fn test_tempo_delay_and_schroeder_reverb_spatial() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -495,6 +515,7 @@ fn test_tempo_delay_and_schroeder_reverb_spatial() {
         master_fx: Vec::new(),
         patterns: BTreeMap::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "ambient_bell".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Triangle,
@@ -603,8 +624,10 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
     };
 
     let flat_song = Song {
+        buses: Vec::new(),
         tempo: 130.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "bass".to_string(),
             instrument: instrument.clone(),
             fx: vec![],
@@ -624,9 +647,11 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
     );
 
     let pattern_song = Song {
+        buses: Vec::new(),
         tempo: 130.0,
         patterns,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "bass".to_string(),
             instrument,
             fx: vec![],
@@ -668,6 +693,7 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
     );
 
     let track = Track {
+        sends: Vec::new(),
         id: "lead".to_string(),
         instrument: InstrumentConfig::Synth {
             waveform: Waveform::Triangle,
@@ -699,6 +725,7 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
     assert!((resolved[0].velocity - 0.4).abs() < 1e-6);
 
     let song = Song {
+        buses: Vec::new(),
         patterns,
         tracks: vec![track],
         ..Default::default()
@@ -711,7 +738,9 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
 #[test]
 fn test_pattern_missing_graceful_fallback() {
     let song = Song {
+        buses: Vec::new(),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "broken_ref".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
@@ -806,12 +835,14 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
     // Compile + evaluate WAV via MCP
     let tmp_wav = std::env::temp_dir().join("auralis_mcp_eval_test.wav");
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
             start_beat: 0.0,
             end_beat: Some(2.0),
         }),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "tone".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
@@ -872,6 +903,7 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
 #[test]
 fn test_sidechain_ducking_attenuation() {
     let pad_track = Track {
+        sends: Vec::new(),
         id: "pad".to_string(),
         instrument: InstrumentConfig::Synth {
             waveform: Waveform::Sine,
@@ -908,6 +940,7 @@ fn test_sidechain_ducking_attenuation() {
     dry_pad.fx.clear();
 
     let kick_track = Track {
+        sends: Vec::new(),
         id: "kick".to_string(),
         instrument: InstrumentConfig::Synth {
             waveform: Waveform::Sine,
@@ -935,11 +968,13 @@ fn test_sidechain_ducking_attenuation() {
     };
 
     let dry_audio = compile_song(&Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![dry_pad],
         ..Default::default()
     });
     let ducked_audio = compile_song(&Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![kick_track, pad_track],
         ..Default::default()
@@ -963,9 +998,11 @@ fn test_sidechain_ducking_attenuation() {
 
     // Deterministic parallel compile check
     let ducked_again = compile_song(&Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "kick".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -992,6 +1029,7 @@ fn test_sidechain_ducking_attenuation() {
                 }],
             },
             Track {
+                sends: Vec::new(),
                 id: "pad".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -1032,9 +1070,11 @@ fn test_sidechain_ducking_attenuation() {
 #[test]
 fn test_compressor_and_stereo_width_mid_side() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "left_tone".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -1056,6 +1096,7 @@ fn test_compressor_and_stereo_width_mid_side() {
                 }],
             },
             Track {
+                sends: Vec::new(),
                 id: "right_tone".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
@@ -1160,6 +1201,7 @@ fn test_section_telemetry_crest_factor_and_diagnostics() {
 #[test]
 fn test_compile_stems_parity_and_loop_markers() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
             start_beat: 0.0,
@@ -1167,6 +1209,7 @@ fn test_compile_stems_parity_and_loop_markers() {
         }),
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "bass".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -1188,6 +1231,7 @@ fn test_compile_stems_parity_and_loop_markers() {
                 }],
             },
             Track {
+                sends: Vec::new(),
                 id: "lead".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
@@ -1240,12 +1284,14 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
     }
 
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
             start_beat: 1.0,
             end_beat: Some(3.0),
         }),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "ogg_tone".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
@@ -1285,9 +1331,11 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
 #[test]
 fn test_synth_unison_lfo_and_fm_synthesis() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "supersaw_lfo".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sawtooth,
@@ -1316,6 +1364,7 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
                 }],
             },
             Track {
+                sends: Vec::new(),
                 id: "fm_bell".to_string(),
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
@@ -1374,8 +1423,10 @@ fn test_soundfont_pitch_bend_and_cc64_sustain() {
     }
 
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "expressive_strings".to_string(),
             instrument: InstrumentConfig::SoundFont {
                 soundfont_path: sf2_path.to_string(),
@@ -1417,8 +1468,10 @@ fn test_soundfont_pitch_bend_and_cc64_sustain() {
 fn test_bandpass_and_filter_sweep() {
     // 2.0s white noise swept from 150 Hz to 7000 Hz via BandPass FilterSweep
     let sweep_song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "noise_sweep".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Noise,
@@ -1482,8 +1535,10 @@ fn test_bandpass_and_filter_sweep() {
 #[test]
 fn test_per_note_filter_envelope_pluck() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "acid_pluck".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sawtooth,
@@ -1537,8 +1592,10 @@ fn test_per_note_filter_envelope_pluck() {
 fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
     // 1. JSON roundtrip & graceful missing-file fallback
     let missing_song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "missing_sample".to_string(),
             instrument: InstrumentConfig::Sample {
                 wav_path: "assets/does_not_exist.wav".to_string(),
@@ -1566,8 +1623,10 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
     // 2. Real WAV one-shot + pitched octave shift (100 Hz root @ MIDI 60 -> 200 Hz @ MIDI 72 -> +12st, plus high 3 kHz -> 6 kHz)
     let tmp_wav = std::env::temp_dir().join("auralis_sample_source_3khz.wav");
     let source_song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "src".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
@@ -1600,8 +1659,10 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
 
     // Trigger at MIDI 72 (+12 semitones over root_midi=60) -> shifts ~2960 Hz up to ~5920 Hz (high band > 4 kHz!)
     let pitched_song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "pitched_sample".to_string(),
             instrument: InstrumentConfig::Sample {
                 wav_path: tmp_wav.to_string_lossy().to_string(),
@@ -1657,6 +1718,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         })
         .collect();
     let sloppy_song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
             start_beat: 8.0,
@@ -1664,6 +1726,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         }),
         tracks: vec![
             Track {
+                sends: Vec::new(),
                 id: "bass_a".to_string(),
                 instrument: bare_synth.clone(),
                 fx: vec![],
@@ -1671,6 +1734,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
                 events: flat_events.clone(),
             },
             Track {
+                sends: Vec::new(),
                 id: "bass_b".to_string(),
                 instrument: bare_synth.clone(),
                 fx: vec![],
@@ -1678,6 +1742,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
                 events: flat_events.clone(),
             },
             Track {
+                sends: Vec::new(),
                 id: "lead".to_string(),
                 instrument: bare_synth,
                 fx: vec![],
@@ -1887,8 +1952,10 @@ fn test_portable_asset_resolution_and_missing_asset_lint() {
 
     // 3. Pre-lint flags missing SoundFont/Sample assets before rendering
     let missing_asset_song = Song {
+        buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "missing_wav_track".to_string(),
             instrument: InstrumentConfig::Sample {
                 wav_path: "assets/samples/non_existent_999.wav".to_string(),
@@ -1955,9 +2022,11 @@ fn test_bandlimited_oscillator_alias_suppression() {
     let dt = f0 / sr;
 
     let make_song = |waveform: Waveform| Song {
+        buses: Vec::new(),
         tempo: 60.0,
         sample_rate: Some(44100),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "alias_probe".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform,
@@ -2120,9 +2189,11 @@ fn test_velocity_and_keytrack_filter_modulation() {
     );
 
     let make_song = |velocity: f32, midi_note: u8| Song {
+        buses: Vec::new(),
         tempo: 120.0,
         sample_rate: Some(44100),
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "mod_pluck".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sawtooth,
@@ -2182,10 +2253,12 @@ fn test_velocity_and_keytrack_filter_modulation() {
 #[test]
 fn test_quality_floor_determinism_bit_parity() {
     let song = Song {
+        buses: Vec::new(),
         tempo: 132.0,
         sample_rate: Some(44100),
         master_fx: vec![FxConfig::SoftClip],
         tracks: vec![Track {
+            sends: Vec::new(),
             id: "determinism_synth".to_string(),
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Triangle,
@@ -2237,6 +2310,470 @@ fn test_quality_floor_determinism_bit_parity() {
     let second = compile_song(&song);
     assert!(!first.samples.is_empty());
     assert_eq!(first.samples.len(), second.samples.len());
+    assert_eq!(first.samples, second.samples);
+    assert!(first.samples.iter().all(|s| s.is_finite()));
+}
+
+fn make_tone_song(
+    midi_note: u8,
+    duration_beats: f32,
+    track_fx: Vec<FxConfig>,
+    sends: Vec<Send>,
+    buses: Vec<Bus>,
+    master_fx: Vec<FxConfig>,
+) -> Song {
+    Song {
+        tempo: 120.0,
+        time_signature: (4, 4),
+        sample_rate: Some(44100),
+        loop_points: None,
+        master_fx,
+        buses,
+        patterns: BTreeMap::new(),
+        tracks: vec![Track {
+            id: "tone".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sine,
+                adsr: Adsr {
+                    attack_sec: 0.002,
+                    decay_sec: 0.02,
+                    sustain_level: 1.0,
+                    release_sec: 0.02,
+                },
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx: track_fx,
+            sends,
+            clips: Vec::new(),
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats,
+                midi_note,
+                velocity: 0.8,
+                ..Default::default()
+            }],
+        }],
+    }
+}
+
+fn stereo_rms_in_seconds(samples: &[f32], sample_rate: u32, start_sec: f32, end_sec: f32) -> f32 {
+    let start = ((start_sec * sample_rate as f32) as usize * 2).min(samples.len());
+    let end = ((end_sec * sample_rate as f32) as usize * 2).min(samples.len());
+    assert!(end > start, "empty RMS window");
+    let window = &samples[start..end];
+    (window.iter().map(|s| s * s).sum::<f32>() / window.len() as f32).sqrt()
+}
+
+fn eq_band(kind: EqBandKind, freq_hz: f32, gain_db: f32, q: f32) -> EqBand {
+    EqBand {
+        kind,
+        freq_hz,
+        gain_db,
+        q,
+    }
+}
+
+#[test]
+fn test_eq_frequency_response_and_band_cap() {
+    let dry_440 = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let base_440 = stereo_rms_in_seconds(&dry_440.samples, 44100, 0.05, 0.4);
+
+    let make_eq_song = |note: u8, bands: Vec<EqBand>| {
+        compile_song(&make_tone_song(
+            note,
+            1.0,
+            vec![FxConfig::Eq { bands }],
+            vec![],
+            vec![],
+            vec![],
+        ))
+    };
+
+    let peak_boost = make_eq_song(69, vec![eq_band(EqBandKind::Peak, 440.0, 6.0, 1.2)]);
+    let boost_ratio = stereo_rms_in_seconds(&peak_boost.samples, 44100, 0.05, 0.4) / base_440;
+    assert!(
+        (1.75..=2.25).contains(&boost_ratio),
+        "peak +6 dB should double centered tone RMS, got ratio {boost_ratio}"
+    );
+
+    let peak_cut = make_eq_song(69, vec![eq_band(EqBandKind::Peak, 440.0, -6.0, 1.2)]);
+    let cut_ratio = stereo_rms_in_seconds(&peak_cut.samples, 44100, 0.05, 0.4) / base_440;
+    assert!(
+        (0.4..=0.6).contains(&cut_ratio),
+        "peak -6 dB should halve centered tone RMS, got ratio {cut_ratio}"
+    );
+
+    let dry_110 = compile_song(&make_tone_song(45, 1.0, vec![], vec![], vec![], vec![]));
+    let base_110 = stereo_rms_in_seconds(&dry_110.samples, 44100, 0.05, 0.4);
+    let low_shelf = make_eq_song(45, vec![eq_band(EqBandKind::LowShelf, 440.0, 6.0, 0.707)]);
+    let low_ratio = stereo_rms_in_seconds(&low_shelf.samples, 44100, 0.05, 0.4) / base_110;
+    assert!(
+        (1.65..=2.3).contains(&low_ratio),
+        "low shelf +6 dB should lift low tone, got ratio {low_ratio}"
+    );
+
+    let high_shelf = make_eq_song(69, vec![eq_band(EqBandKind::HighShelf, 110.0, 6.0, 0.707)]);
+    let high_ratio = stereo_rms_in_seconds(&high_shelf.samples, 44100, 0.05, 0.4) / base_440;
+    assert!(
+        (1.65..=2.3).contains(&high_ratio),
+        "high shelf +6 dB should lift high tone, got ratio {high_ratio}"
+    );
+
+    let eight: Vec<EqBand> = (0..8)
+        .map(|_| eq_band(EqBandKind::Peak, 440.0, 1.5, 1.0))
+        .collect();
+    let mut nine = eight.clone();
+    nine.push(eq_band(EqBandKind::Peak, 440.0, 24.0, 1.0));
+    let capped = make_eq_song(69, eight);
+    let over_cap = make_eq_song(69, nine);
+    assert_eq!(
+        capped.samples, over_cap.samples,
+        "bands beyond the first 8 must be ignored"
+    );
+}
+
+#[test]
+fn test_eq_stability_and_serde_defaults() {
+    let kinds = [
+        EqBandKind::LowShelf,
+        EqBandKind::Peak,
+        EqBandKind::HighShelf,
+    ];
+    let bands: Vec<EqBand> = (0..8)
+        .map(|i| {
+            eq_band(
+                kinds[i % 3],
+                40.0 * 1.8_f32.powi(i as i32),
+                if i % 2 == 0 { 18.0 } else { -18.0 },
+                12.0,
+            )
+        })
+        .collect();
+    let song = make_tone_song(
+        60,
+        0.5,
+        vec![FxConfig::Eq { bands }],
+        vec![],
+        vec![],
+        vec![],
+    );
+    let rendered = compile_song(&song);
+    assert!(rendered.samples.iter().all(|s| s.is_finite()));
+
+    let band: EqBand =
+        serde_json::from_str(r#"{"type":"low_shelf","freq_hz":120.0,"gain_db":-3.0}"#)
+            .expect("band q should default");
+    assert_eq!(band.kind, EqBandKind::LowShelf);
+    assert!((band.q - 0.707_106_77).abs() < 1e-4);
+
+    let json = serde_json::to_string(&song).unwrap();
+    let parsed: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["tracks"][0]["fx"][0]["type"], "eq");
+    assert_eq!(
+        parsed["tracks"][0]["fx"][0]["bands"][0]["type"],
+        "low_shelf"
+    );
+    let roundtrip: Song = serde_json::from_str(&json).unwrap();
+    assert_eq!(song, roundtrip);
+}
+
+#[test]
+fn test_send_return_sum_post_fader_and_zero_amount() {
+    let dry = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let half_send = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![],
+        vec![Send {
+            bus: "aux".to_string(),
+            amount: 0.5,
+        }],
+        vec![Bus {
+            id: "aux".to_string(),
+            fx: vec![],
+        }],
+        vec![],
+    ));
+    assert_eq!(dry.samples.len(), half_send.samples.len());
+    for (d, s) in dry.samples.iter().zip(half_send.samples.iter()) {
+        assert!(
+            (s - d * 1.5).abs() < 1e-5,
+            "dry + 0.5 send should be 1.5x dry: got {s} vs {d}"
+        );
+    }
+
+    let zero_send = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![],
+        vec![Send {
+            bus: "aux".to_string(),
+            amount: 0.0,
+        }],
+        vec![Bus {
+            id: "aux".to_string(),
+            fx: vec![],
+        }],
+        vec![],
+    ));
+    assert_eq!(dry.samples, zero_send.samples);
+
+    let post_fader_dry = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Gain { gain_db: -6.0 }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    let post_fader_send = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Gain { gain_db: -6.0 }],
+        vec![Send {
+            bus: "aux".to_string(),
+            amount: 1.0,
+        }],
+        vec![Bus {
+            id: "aux".to_string(),
+            fx: vec![],
+        }],
+        vec![],
+    ));
+    assert_eq!(post_fader_dry.samples.len(), post_fader_send.samples.len());
+    for (d, s) in post_fader_dry
+        .samples
+        .iter()
+        .zip(post_fader_send.samples.iter())
+    {
+        assert!(
+            (s - d * 2.0).abs() < 1e-5,
+            "post-fader send should duplicate post-FX track output: got {s} vs {d}"
+        );
+    }
+}
+
+#[test]
+fn test_bus_parallel_compression_and_spatial_tail() {
+    let dry = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let dry_rms = stereo_rms_in_seconds(&dry.samples, 44100, 0.05, 0.4);
+    let comp_song = make_tone_song(
+        69,
+        1.0,
+        vec![],
+        vec![Send {
+            bus: "comp".to_string(),
+            amount: 0.7,
+        }],
+        vec![Bus {
+            id: "comp".to_string(),
+            fx: vec![FxConfig::Compressor {
+                threshold_db: -24.0,
+                ratio: 8.0,
+                attack_sec: 0.002,
+                release_sec: 0.05,
+                makeup_db: 6.0,
+            }],
+        }],
+        vec![],
+    );
+    let comp = compile_song(&comp_song);
+    let comp_rms = stereo_rms_in_seconds(&comp.samples, 44100, 0.05, 0.4);
+    assert!(
+        comp_rms > dry_rms * 1.05,
+        "parallel compression should add density: dry={dry_rms} wet={comp_rms}"
+    );
+    assert_ne!(comp.samples, dry.samples);
+    assert_eq!(comp.samples, compile_song(&comp_song).samples);
+
+    let base_len = dry.samples.len();
+    for bus_fx in [
+        FxConfig::Reverb {
+            room_size: 0.6,
+            damping: 0.4,
+            mix: 0.3,
+        },
+        FxConfig::Delay {
+            delay_beats: 0.5,
+            feedback: 0.3,
+            mix: 0.3,
+        },
+    ] {
+        let song = make_tone_song(
+            69,
+            1.0,
+            vec![],
+            vec![Send {
+                bus: "tail".to_string(),
+                amount: 0.5,
+            }],
+            vec![Bus {
+                id: "tail".to_string(),
+                fx: vec![bus_fx],
+            }],
+            vec![],
+        );
+        let rendered = compile_song(&song);
+        assert!(
+            rendered.samples.len() > base_len + 70_000,
+            "spatial bus fx must extend tail: base={base_len} got={}",
+            rendered.samples.len()
+        );
+        assert!(rendered.samples.iter().all(|s| s.is_finite()));
+    }
+}
+
+#[test]
+fn test_bus_edge_cases_duplicate_unknown_and_dry_stems() {
+    let dry = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let ghost = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![],
+        vec![Send {
+            bus: "missing".to_string(),
+            amount: 1.0,
+        }],
+        vec![],
+        vec![],
+    ));
+    assert_eq!(dry.samples, ghost.samples);
+
+    let dup_song = make_tone_song(
+        69,
+        1.0,
+        vec![],
+        vec![Send {
+            bus: "dup".to_string(),
+            amount: 1.0,
+        }],
+        vec![
+            Bus {
+                id: "dup".to_string(),
+                fx: vec![FxConfig::Gain { gain_db: 0.0 }],
+            },
+            Bus {
+                id: "dup".to_string(),
+                fx: vec![FxConfig::Gain { gain_db: 18.0 }],
+            },
+        ],
+        vec![],
+    );
+    let dup = compile_song(&dup_song);
+    for (d, s) in dry.samples.iter().zip(dup.samples.iter()) {
+        assert!(
+            (s - d * 2.0).abs() < 1e-5,
+            "first duplicate bus should win: got {s} vs {d}"
+        );
+    }
+
+    let stems_song = make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Gain { gain_db: -6.0 }],
+        vec![Send {
+            bus: "aux".to_string(),
+            amount: 1.0,
+        }],
+        vec![Bus {
+            id: "aux".to_string(),
+            fx: vec![],
+        }],
+        vec![],
+    );
+    let (mix, stems) = compile_song_with_stems(&stems_song);
+    assert_eq!(stems.len(), 1);
+    let dry_stem_song = make_tone_song(
+        69,
+        1.0,
+        stems_song.tracks[0].fx.clone(),
+        vec![],
+        vec![],
+        vec![],
+    );
+    let dry_stem = compile_song(&dry_stem_song);
+    assert_eq!(stems[0].1.samples, dry_stem.samples);
+    for (d, s) in dry_stem.samples.iter().zip(mix.samples.iter()) {
+        assert!(
+            (s - d * 2.0).abs() < 1e-5,
+            "full mix should include send return while stems stay dry: got {s} vs {d}"
+        );
+    }
+}
+
+#[test]
+fn test_bus_eq_determinism_and_manifest_compatibility() {
+    let legacy: Song = serde_json::from_str(
+        r#"{"tempo":120.0,"time_signature":[4,4],"master_fx":[],"tracks":[{"id":"t","instrument":{"waveform":"sine"},"fx":[]}]}"#,
+    )
+    .expect("legacy manifest should deserialize");
+    assert!(legacy.buses.is_empty());
+    assert!(legacy.tracks[0].sends.is_empty());
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    assert!(!legacy_json.contains("\"buses\""));
+    assert!(!legacy_json.contains("\"sends\""));
+
+    let song = make_tone_song(
+        57,
+        1.0,
+        vec![
+            FxConfig::Eq {
+                bands: vec![
+                    eq_band(EqBandKind::LowShelf, 120.0, 2.5, 0.707),
+                    eq_band(EqBandKind::Peak, 800.0, -3.0, 1.5),
+                    eq_band(EqBandKind::HighShelf, 6000.0, 2.0, 0.707),
+                ],
+            },
+            FxConfig::Saturate { drive: 1.4 },
+        ],
+        vec![
+            Send {
+                bus: "verb".to_string(),
+                amount: 0.35,
+            },
+            Send {
+                bus: "drum_comp".to_string(),
+                amount: 0.4,
+            },
+        ],
+        vec![
+            Bus {
+                id: "verb".to_string(),
+                fx: vec![FxConfig::Reverb {
+                    room_size: 0.65,
+                    damping: 0.4,
+                    mix: 0.4,
+                }],
+            },
+            Bus {
+                id: "drum_comp".to_string(),
+                fx: vec![FxConfig::Compressor {
+                    threshold_db: -22.0,
+                    ratio: 4.0,
+                    attack_sec: 0.003,
+                    release_sec: 0.08,
+                    makeup_db: 3.0,
+                }],
+            },
+        ],
+        vec![FxConfig::SoftClip],
+    );
+    let json = serde_json::to_string(&song).unwrap();
+    let parsed: Song = serde_json::from_str(&json).unwrap();
+    assert_eq!(song, parsed);
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["buses"][0]["id"], "verb");
+    assert_eq!(value["tracks"][0]["sends"][0]["bus"], "verb");
+    assert_eq!(value["tracks"][0]["fx"][0]["type"], "eq");
+    assert_eq!(value["tracks"][0]["fx"][0]["bands"][1]["type"], "peak");
+
+    let first = compile_song(&song);
+    let second = compile_song(&song);
+    assert!(!first.samples.is_empty());
     assert_eq!(first.samples, second.samples);
     assert!(first.samples.iter().all(|s| s.is_finite()));
 }
