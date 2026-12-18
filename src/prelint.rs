@@ -238,6 +238,22 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                     });
                 }
             }
+            InstrumentConfig::Sampler { zones } => {
+                for (zone_idx, zone) in zones.iter().enumerate() {
+                    if !resolve_asset_path(&zone.wav_path).exists() {
+                        findings.push(PreLintFinding {
+                            code: "MISSING_ASSET_FILE".to_string(),
+                            severity: AuditSeverity::Warning,
+                            track_id: Some(track.id.clone()),
+                            message: format!(
+                                "Track '{}' sampler zone {} references WAV sample '{}' which was not found.",
+                                track.id, zone_idx, zone.wav_path
+                            ),
+                            fix_hint: "Verify zone wav_path relative to working directory or set AURALIS_ASSETS_DIR.".to_string(),
+                        });
+                    }
+                }
+            }
             InstrumentConfig::Synth { .. } => {}
         }
     }

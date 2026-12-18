@@ -5,8 +5,8 @@ use auralis::graph::{
 use auralis::mcp::handle_mcp_request;
 use auralis::model::{
     Adsr, Bus, Clip, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig,
-    InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, Send, Song, Track,
-    UnisonConfig, Waveform,
+    InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, Send,
+    Song, Track, UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::resolve_asset_path;
@@ -3046,4 +3046,565 @@ fn test_convolution_missing_ir_bypass_serde_and_determinism() {
     assert_eq!(first.samples, second.samples);
     assert!(first.samples.iter().all(|s| s.is_finite()));
     let _ = std::fs::remove_file(&ir_path);
+}
+
+fn pcm16(value: f32) -> f32 {
+    ((value * 32767.0).round() as i16) as f32 / 32767.0
+}
+
+fn constant_wav(path: &std::path::Path, sample_rate: u32, value: f32, frames: usize) {
+    write_test_ir_wav(path, sample_rate, 1, &vec![value; frames]);
+}
+
+fn sampler_song(zones: Vec<SampleZone>, events: Vec<NoteEvent>) -> Song {
+    Song {
+        tempo: 120.0,
+        time_signature: (4, 4),
+        sample_rate: Some(44100),
+        loop_points: None,
+        master_fx: Vec::new(),
+        buses: Vec::new(),
+        patterns: BTreeMap::new(),
+        tracks: vec![Track {
+            id: "sampler_track".to_string(),
+            instrument: InstrumentConfig::Sampler { zones },
+            fx: Vec::new(),
+            sends: Vec::new(),
+            clips: Vec::new(),
+            events,
+        }],
+    }
+}
+
+fn stereo_at_sec(samples: &[f32], sec: f32) -> (f32, f32) {
+    let idx = (sec * 44100.0).round() as usize * 2;
+    (samples[idx], samples[idx + 1])
+}
+
+#[test]
+fn test_sampler_single_zone_matches_sample_and_serde_defaults() {
+    let instrument: InstrumentConfig =
+        serde_json::from_str(r#"{"zones":[{"wav_path":"zone.wav"}]}"#)
+            .expect("sampler JSON should deserialize");
+    assert_eq!(
+        instrument,
+        InstrumentConfig::Sampler {
+            zones: vec![SampleZone {
+                wav_path: "zone.wav".to_string(),
+                ..Default::default()
+            }],
+        }
+    );
+    match &instrument {
+        InstrumentConfig::Sampler { zones } => {
+            let z = &zones[0];
+            assert_eq!(z.root_midi, 60);
+            assert_eq!(z.key_min, 0);
+            assert_eq!(z.key_max, 127);
+            assert_eq!(z.vel_min, 0.0);
+            assert_eq!(z.vel_max, 1.0);
+            assert_eq!(z.round_robin_group, None);
+            assert_eq!(z.round_robin_index, 0);
+            assert_eq!(z.gain_db, 0.0);
+            assert_eq!(z.pan, 0.0);
+            assert_eq!(z.tune_cents, 0.0);
+        }
+        _ => panic!("expected sampler variant"),
+    }
+
+    let legacy: InstrumentConfig =
+        serde_json::from_str(r#"{"wav_path":"legacy.wav","root_midi":60}"#)
+            .expect("legacy sample JSON must still deserialize");
+    assert!(matches!(legacy, InstrumentConfig::Sample { .. }));
+
+    // 22.05 kHz source exercises per-zone auto-resampling parity with legacy Sample.
+    let wav_path = temp_ir_path("sampler_parity");
+    let frames: Vec<f32> = (0..6000)
+        .map(|i| {
+            let t = i as f32 / 22050.0;
+            0.4 * (2.0 * PI * 330.0 * t).sin() + 0.1
+        })
+        .collect();
+    write_test_ir_wav(&wav_path, 22050, 1, &frames);
+    let wav_str = wav_path.to_string_lossy().to_string();
+
+    let events = vec![
+        NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.5,
+            midi_note: 60,
+            chord_notes: Some(vec![60, 64, 67]),
+            velocity: 0.7,
+            slide_to_midi: Some(62),
+            glide_beats: Some(0.25),
+            sustain: None,
+        },
+        NoteEvent {
+            start_beats: 0.75,
+            duration_beats: 0.5,
+            midi_note: 72,
+            velocity: 0.85,
+            ..Default::default()
+        },
+    ];
+    let sampled = Song {
+        tempo: 120.0,
+        time_signature: (4, 4),
+        sample_rate: Some(44100),
+        loop_points: None,
+        master_fx: Vec::new(),
+        buses: Vec::new(),
+        patterns: BTreeMap::new(),
+        tracks: vec![Track {
+            id: "legacy".to_string(),
+            instrument: InstrumentConfig::Sample {
+                wav_path: wav_str.clone(),
+                root_midi: 60,
+            },
+            fx: Vec::new(),
+            sends: Vec::new(),
+            clips: Vec::new(),
+            events: events.clone(),
+        }],
+    };
+    let sampler = sampler_song(
+        vec![SampleZone {
+            wav_path: wav_str.clone(),
+            ..Default::default()
+        }],
+        events,
+    );
+
+    assert_eq!(
+        compile_song(&sampled).samples,
+        compile_song(&sampler).samples
+    );
+
+    let json = serde_json::to_string(&sampler).unwrap();
+    let roundtrip: Song = serde_json::from_str(&json).unwrap();
+    assert_eq!(roundtrip, sampler);
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        value["tracks"][0]["instrument"]["zones"][0]["wav_path"],
+        wav_str
+    );
+    let _ = std::fs::remove_file(&wav_path);
+}
+
+#[test]
+fn test_sampler_key_zones_velocity_layers_and_stacking() {
+    let low_path = temp_ir_path("sampler_low");
+    let high_path = temp_ir_path("sampler_high");
+    let soft_path = temp_ir_path("sampler_soft");
+    let hard_path = temp_ir_path("sampler_hard");
+    let stack_a_path = temp_ir_path("sampler_stack_a");
+    let stack_b_path = temp_ir_path("sampler_stack_b");
+    constant_wav(&low_path, 44100, 0.1, 8820);
+    constant_wav(&high_path, 44100, 0.2, 8820);
+    constant_wav(&soft_path, 44100, 0.3, 8820);
+    constant_wav(&hard_path, 44100, 0.6, 8820);
+    constant_wav(&stack_a_path, 44100, 0.05, 8820);
+    constant_wav(&stack_b_path, 44100, 0.07, 8820);
+
+    let key_song = sampler_song(
+        vec![
+            SampleZone {
+                wav_path: low_path.to_string_lossy().to_string(),
+                root_midi: 36,
+                key_min: 36,
+                key_max: 48,
+                ..Default::default()
+            },
+            SampleZone {
+                wav_path: high_path.to_string_lossy().to_string(),
+                root_midi: 60,
+                key_min: 49,
+                key_max: 72,
+                ..Default::default()
+            },
+        ],
+        vec![
+            NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 0.5,
+                midi_note: 40,
+                velocity: 0.8,
+                ..Default::default()
+            },
+            NoteEvent {
+                start_beats: 1.0,
+                duration_beats: 0.5,
+                midi_note: 60,
+                velocity: 0.8,
+                ..Default::default()
+            },
+        ],
+    );
+    let key_audio = compile_song(&key_song);
+    let (l0, r0) = stereo_at_sec(&key_audio.samples, 0.1);
+    let (l1, r1) = stereo_at_sec(&key_audio.samples, 0.6);
+    let low_expected = pcm16(0.1) * 0.8;
+    let high_expected = pcm16(0.2) * 0.8;
+    assert!((l0 - low_expected).abs() < 1e-5 && (r0 - low_expected).abs() < 1e-5);
+    assert!((l1 - high_expected).abs() < 1e-5 && (r1 - high_expected).abs() < 1e-5);
+
+    let vel_song = sampler_song(
+        vec![
+            SampleZone {
+                wav_path: soft_path.to_string_lossy().to_string(),
+                vel_min: 0.0,
+                vel_max: 0.5,
+                ..Default::default()
+            },
+            SampleZone {
+                wav_path: hard_path.to_string_lossy().to_string(),
+                vel_min: 0.5,
+                vel_max: 1.0,
+                ..Default::default()
+            },
+        ],
+        vec![
+            NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 0.5,
+                midi_note: 60,
+                velocity: 0.25,
+                ..Default::default()
+            },
+            NoteEvent {
+                start_beats: 1.0,
+                duration_beats: 0.5,
+                midi_note: 60,
+                velocity: 0.75,
+                ..Default::default()
+            },
+        ],
+    );
+    let vel_audio = compile_song(&vel_song);
+    let (soft_l, _) = stereo_at_sec(&vel_audio.samples, 0.1);
+    let (hard_l, _) = stereo_at_sec(&vel_audio.samples, 0.6);
+    assert!((soft_l - pcm16(0.3) * 0.25).abs() < 1e-5);
+    assert!((hard_l - pcm16(0.6) * 0.75).abs() < 1e-5);
+
+    let stack_song = sampler_song(
+        vec![
+            SampleZone {
+                wav_path: stack_a_path.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+            SampleZone {
+                wav_path: stack_b_path.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+        ],
+        vec![NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.5,
+            midi_note: 60,
+            velocity: 0.8,
+            ..Default::default()
+        }],
+    );
+    let stack_audio = compile_song(&stack_song);
+    let (stack_l, stack_r) = stereo_at_sec(&stack_audio.samples, 0.1);
+    let stack_expected = (pcm16(0.05) + pcm16(0.07)) * 0.8;
+    assert!((stack_l - stack_expected).abs() < 1e-5 && (stack_r - stack_expected).abs() < 1e-5);
+
+    let unmatched_song = sampler_song(
+        vec![SampleZone {
+            wav_path: stack_a_path.to_string_lossy().to_string(),
+            key_min: 60,
+            key_max: 60,
+            ..Default::default()
+        }],
+        vec![NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.5,
+            midi_note: 40,
+            velocity: 0.8,
+            ..Default::default()
+        }],
+    );
+    let unmatched = compile_song(&unmatched_song);
+    assert!(unmatched.samples.iter().all(|s| *s == 0.0));
+
+    for path in [
+        low_path,
+        high_path,
+        soft_path,
+        hard_path,
+        stack_a_path,
+        stack_b_path,
+    ] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn test_sampler_round_robin_groups_and_determinism() {
+    let values_a = [0.1_f32, 0.2, 0.3];
+    let values_b = [0.01_f32, 0.02];
+    let mut paths = Vec::new();
+    for (idx, value) in values_a.iter().enumerate() {
+        let path = temp_ir_path(&format!("sampler_rr_a{idx}"));
+        constant_wav(&path, 44100, *value, 4410);
+        paths.push(path);
+    }
+    for (idx, value) in values_b.iter().enumerate() {
+        let path = temp_ir_path(&format!("sampler_rr_b{idx}"));
+        constant_wav(&path, 44100, *value, 4410);
+        paths.push(path);
+    }
+
+    let zones = vec![
+        // Group A listed out of round_robin_index order: selection sorts by index.
+        SampleZone {
+            wav_path: paths[1].to_string_lossy().to_string(),
+            round_robin_group: Some("hh".to_string()),
+            round_robin_index: 1,
+            ..Default::default()
+        },
+        SampleZone {
+            wav_path: paths[0].to_string_lossy().to_string(),
+            round_robin_group: Some("hh".to_string()),
+            round_robin_index: 0,
+            ..Default::default()
+        },
+        SampleZone {
+            wav_path: paths[2].to_string_lossy().to_string(),
+            round_robin_group: Some("hh".to_string()),
+            round_robin_index: 2,
+            ..Default::default()
+        },
+        SampleZone {
+            wav_path: paths[3].to_string_lossy().to_string(),
+            round_robin_group: Some("snare".to_string()),
+            round_robin_index: 0,
+            ..Default::default()
+        },
+        SampleZone {
+            wav_path: paths[4].to_string_lossy().to_string(),
+            round_robin_group: Some("snare".to_string()),
+            round_robin_index: 1,
+            ..Default::default()
+        },
+    ];
+    let events: Vec<NoteEvent> = (0..4)
+        .map(|i| NoteEvent {
+            start_beats: i as f32 * 0.25,
+            duration_beats: 0.2,
+            midi_note: 60,
+            velocity: 0.5,
+            ..Default::default()
+        })
+        .collect();
+    let song = sampler_song(zones, events);
+    let audio = compile_song(&song);
+    let second = compile_song(&song);
+    assert_eq!(audio.samples, second.samples);
+
+    let expected_pairs = [
+        (pcm16(values_a[0]) + pcm16(values_b[0])) * 0.5,
+        (pcm16(values_a[1]) + pcm16(values_b[1])) * 0.5,
+        (pcm16(values_a[2]) + pcm16(values_b[0])) * 0.5,
+        (pcm16(values_a[0]) + pcm16(values_b[1])) * 0.5,
+    ];
+    for (i, expected) in expected_pairs.iter().enumerate() {
+        let start_sec = i as f32 * 0.25 * 0.5;
+        let (l, r) = stereo_at_sec(&audio.samples, start_sec + 0.04);
+        assert!(
+            (l - expected).abs() < 1e-5 && (r - expected).abs() < 1e-5,
+            "round-robin note {i}: got ({l}, {r}) expected {expected}"
+        );
+    }
+
+    for path in paths {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn test_sampler_tune_pan_gain_and_clamps() {
+    let tone_path = temp_ir_path("sampler_tone");
+    let frames: Vec<f32> = (0..13230)
+        .map(|i| {
+            let t = i as f32 / 44100.0;
+            0.4 * (2.0 * PI * 330.0 * t).sin() + 0.1
+        })
+        .collect();
+    write_test_ir_wav(&tone_path, 44100, 1, &frames);
+    let tone = tone_path.to_string_lossy().to_string();
+
+    let events = vec![
+        NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.7,
+            midi_note: 60,
+            velocity: 0.7,
+            ..Default::default()
+        },
+        NoteEvent {
+            start_beats: 0.8,
+            duration_beats: 0.7,
+            midi_note: 72,
+            velocity: 0.6,
+            ..Default::default()
+        },
+    ];
+    let root_shifted = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: tone.clone(),
+            root_midi: 48,
+            ..Default::default()
+        }],
+        events.clone(),
+    ));
+    let tune_shifted = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: tone.clone(),
+            root_midi: 60,
+            tune_cents: 1200.0,
+            ..Default::default()
+        }],
+        events,
+    ));
+    assert_eq!(root_shifted.samples, tune_shifted.samples);
+
+    let gain_path = temp_ir_path("sampler_gain");
+    constant_wav(&gain_path, 44100, 0.25, 8820);
+    let gain_wav = gain_path.to_string_lossy().to_string();
+    let gain_event = vec![NoteEvent {
+        start_beats: 0.0,
+        duration_beats: 0.5,
+        midi_note: 60,
+        velocity: 0.5,
+        ..Default::default()
+    }];
+    let unity = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: gain_wav.clone(),
+            ..Default::default()
+        }],
+        gain_event.clone(),
+    ));
+    let boosted = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: gain_wav.clone(),
+            gain_db: 6.0206,
+            ..Default::default()
+        }],
+        gain_event.clone(),
+    ));
+    let (unity_l, _) = stereo_at_sec(&unity.samples, 0.1);
+    let (boosted_l, _) = stereo_at_sec(&boosted.samples, 0.1);
+    assert!((unity_l - pcm16(0.25) * 0.5).abs() < 1e-5);
+    assert!((boosted_l / unity_l - 10.0_f32.powf(6.0206 / 20.0)).abs() < 1e-5);
+
+    let pan_left = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: gain_wav.clone(),
+            pan: -1.0,
+            ..Default::default()
+        }],
+        gain_event.clone(),
+    ));
+    let (pan_l, pan_r) = stereo_at_sec(&pan_left.samples, 0.1);
+    assert!((pan_l - unity_l * std::f32::consts::SQRT_2).abs() < 1e-5);
+    assert!(pan_r.abs() < 1e-6);
+
+    let pan_right = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: gain_wav,
+            pan: 1.0,
+            ..Default::default()
+        }],
+        gain_event,
+    ));
+    let (right_l, right_r) = stereo_at_sec(&pan_right.samples, 0.1);
+    assert!(right_l.abs() < 1e-6);
+    assert!((right_r - unity_l * std::f32::consts::SQRT_2).abs() < 1e-5);
+
+    let clamped = compile_song(&sampler_song(
+        vec![SampleZone {
+            wav_path: tone,
+            pan: 9.0,
+            gain_db: 120.0,
+            tune_cents: 99_999.0,
+            ..Default::default()
+        }],
+        vec![NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.5,
+            midi_note: 60,
+            velocity: 0.8,
+            ..Default::default()
+        }],
+    ));
+    assert!(clamped.samples.iter().all(|s| s.is_finite()));
+    let _ = std::fs::remove_file(&tone_path);
+    let _ = std::fs::remove_file(&gain_path);
+}
+
+#[test]
+fn test_sampler_missing_zone_warns_bypasses_and_prelint_flags() {
+    let valid_path = temp_ir_path("sampler_valid");
+    constant_wav(&valid_path, 44100, 0.2, 8820);
+    let missing = "assets/samples/auralis_missing_zone_999.wav".to_string();
+    let song = sampler_song(
+        vec![
+            SampleZone {
+                wav_path: missing.clone(),
+                ..Default::default()
+            },
+            SampleZone {
+                wav_path: valid_path.to_string_lossy().to_string(),
+                ..Default::default()
+            },
+        ],
+        vec![NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.5,
+            midi_note: 60,
+            velocity: 0.8,
+            ..Default::default()
+        }],
+    );
+    let first = compile_song(&song);
+    let second = compile_song(&song);
+    assert_eq!(first.samples, second.samples);
+    let (l, r) = stereo_at_sec(&first.samples, 0.1);
+    let expected = pcm16(0.2) * 0.8;
+    assert!((l - expected).abs() < 1e-5 && (r - expected).abs() < 1e-5);
+
+    let audit = analyze_manifest(&song);
+    let missing_findings: Vec<_> = audit
+        .findings
+        .iter()
+        .filter(|f| f.code == "MISSING_ASSET_FILE")
+        .collect();
+    assert_eq!(missing_findings.len(), 1);
+    assert!(missing_findings[0].message.contains("zone 0"));
+    assert!(
+        missing_findings[0]
+            .message
+            .contains("auralis_missing_zone_999.wav")
+    );
+
+    let all_missing = sampler_song(
+        vec![SampleZone {
+            wav_path: missing,
+            ..Default::default()
+        }],
+        vec![NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.5,
+            midi_note: 60,
+            velocity: 0.8,
+            ..Default::default()
+        }],
+    );
+    let silent = compile_song(&all_missing);
+    assert!(!silent.samples.is_empty());
+    assert!(silent.samples.iter().all(|s| *s == 0.0));
+    let _ = std::fs::remove_file(&valid_path);
 }

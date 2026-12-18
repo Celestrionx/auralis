@@ -1,7 +1,8 @@
-use crate::model::NoteEvent;
+use crate::model::{NoteEvent, SampleZone};
 use crate::soundfont::resolve_asset_path;
 use hound::{SampleFormat, WavReader};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::f32::consts::{PI, SQRT_2};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -154,4 +155,174 @@ pub fn render_sample_track(
     }
 
     Ok((out_left, out_right))
+}
+
+fn select_sampler_zones(
+    zones: &[SampleZone],
+    loaded: &[Option<Arc<LoadedSample>>],
+    midi: u8,
+    velocity: f32,
+    rr_counters: &mut BTreeMap<String, usize>,
+) -> Vec<usize> {
+    let velocity_for_range = velocity.clamp(0.0, 1.0);
+    let mut selected = Vec::new();
+    let mut round_robin_groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+
+    for (idx, zone) in zones.iter().enumerate() {
+        if loaded[idx]
+            .as_ref()
+            .is_none_or(|sample| sample.left.is_empty())
+        {
+            continue;
+        }
+        if midi < zone.key_min || midi > zone.key_max {
+            continue;
+        }
+        if velocity_for_range < zone.vel_min || velocity_for_range > zone.vel_max {
+            continue;
+        }
+        match zone.round_robin_group.as_deref() {
+            Some(group) => round_robin_groups.entry(group).or_default().push(idx),
+            None => selected.push(idx),
+        }
+    }
+
+    for (group, mut indices) in round_robin_groups {
+        indices.sort_by_key(|&idx| (zones[idx].round_robin_index, idx));
+        let counter = rr_counters.entry(group.to_string()).or_insert(0);
+        let chosen = indices[*counter % indices.len()];
+        *counter = counter.wrapping_add(1);
+        selected.push(chosen);
+    }
+
+    selected.sort_unstable();
+    selected
+}
+
+pub fn render_sampler_track(
+    events: &[NoteEvent],
+    zones: &[SampleZone],
+    sample_rate: u32,
+    sec_per_beat: f32,
+    total_samples: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut out_left = vec![0.0_f32; total_samples];
+    let mut out_right = vec![0.0_f32; total_samples];
+    if zones.is_empty() || total_samples == 0 {
+        return (out_left, out_right);
+    }
+
+    let loaded: Vec<Option<Arc<LoadedSample>>> = zones
+        .iter()
+        .map(|zone| match get_or_load_sample(&zone.wav_path) {
+            Ok(sample) => Some(sample),
+            Err(err) => {
+                eprintln!(
+                    "Warning: Failed to load sampler zone '{}': {}",
+                    zone.wav_path, err
+                );
+                None
+            }
+        })
+        .collect();
+
+    let zone_gains: Vec<f32> = zones
+        .iter()
+        .map(|zone| 10.0_f32.powf(zone.gain_db.clamp(-60.0, 36.0) / 20.0))
+        .collect();
+    let zone_pans: Vec<(f32, f32)> = zones
+        .iter()
+        .map(|zone| {
+            let pan = zone.pan.clamp(-1.0, 1.0);
+            if pan == 0.0 {
+                (1.0, 1.0)
+            } else {
+                let theta = (pan + 1.0) * (PI / 4.0);
+                (theta.cos() * SQRT_2, theta.sin() * SQRT_2)
+            }
+        })
+        .collect();
+    let fade_target = (0.01 * sample_rate as f32).round().max(1.0) as usize;
+    let mut rr_counters: BTreeMap<String, usize> = BTreeMap::new();
+
+    for ev in events {
+        let start_sample = (ev.start_beats * sec_per_beat * sample_rate as f32) as usize;
+        let dur_samples = (ev.duration_beats * sec_per_beat * sample_rate as f32).round() as usize;
+        if dur_samples == 0 || start_sample >= total_samples {
+            continue;
+        }
+
+        let fade_samples = fade_target.min((dur_samples / 4).max(1));
+        let glide_samples = (ev.glide_beats.unwrap_or(ev.duration_beats).max(0.0001)
+            * sec_per_beat
+            * sample_rate as f32)
+            .max(1.0);
+        let notes = ev.notes();
+        let vel_per_voice = ev.velocity / (notes.len().max(1) as f32).sqrt();
+        let max_offset = dur_samples.min(total_samples - start_sample);
+
+        for &midi in &notes {
+            let selected =
+                select_sampler_zones(zones, &loaded, midi, ev.velocity, &mut rr_counters);
+            for &zone_idx in &selected {
+                let zone = &zones[zone_idx];
+                let Some(sample) = loaded[zone_idx].as_ref() else {
+                    continue;
+                };
+                let sr_ratio = sample.sample_rate as f64 / sample_rate.max(1) as f64;
+                let tune_semitones = zone.tune_cents.clamp(-2400.0, 2400.0) / 100.0;
+                let zone_amp = vel_per_voice * zone_gains[zone_idx];
+                let (pan_l, pan_r) = zone_pans[zone_idx];
+                let mut src_pos = 0.0_f64;
+
+                for offset in 0..max_offset {
+                    let idx0 = src_pos.floor() as usize;
+                    if idx0 >= sample.left.len() {
+                        break;
+                    }
+                    let frac = (src_pos - idx0 as f64) as f32;
+                    let len = sample.left.len();
+                    let im1 = idx0.saturating_sub(1);
+                    let ip1 = (idx0 + 1).min(len - 1);
+                    let ip2 = (idx0 + 2).min(len - 1);
+
+                    let l_val = cubic_interpolate(
+                        sample.left[im1],
+                        sample.left[idx0],
+                        sample.left[ip1],
+                        sample.left[ip2],
+                        frac,
+                    );
+                    let r_val = cubic_interpolate(
+                        sample.right[im1],
+                        sample.right[idx0],
+                        sample.right[ip1],
+                        sample.right[ip2],
+                        frac,
+                    );
+                    let env = if offset >= dur_samples.saturating_sub(fade_samples) {
+                        (dur_samples - offset) as f32 / fade_samples as f32
+                    } else {
+                        1.0
+                    };
+
+                    let dst = start_sample + offset;
+                    out_left[dst] += l_val * env * zone_amp * pan_l;
+                    out_right[dst] += r_val * env * zone_amp * pan_r;
+
+                    let cur_midi = if let Some(target_midi) = ev.slide_to_midi {
+                        let g_frac = (offset as f32 / glide_samples).clamp(0.0, 1.0);
+                        midi as f32 + (target_midi as f32 - midi as f32) * g_frac
+                    } else {
+                        midi as f32
+                    };
+                    let semitone_delta = cur_midi - zone.root_midi as f32 + tune_semitones;
+                    let pitch_ratio = 2.0_f64.powf((semitone_delta / 12.0) as f64);
+                    src_pos += sr_ratio * pitch_ratio;
+                }
+            }
+        }
+    }
+
+    (out_left, out_right)
 }

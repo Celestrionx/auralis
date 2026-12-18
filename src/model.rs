@@ -140,6 +140,65 @@ fn default_sample_root_midi() -> u8 {
     60
 }
 
+fn default_zone_key_min() -> u8 {
+    0
+}
+
+fn default_zone_key_max() -> u8 {
+    127
+}
+
+fn default_zone_vel_min() -> f32 {
+    0.0
+}
+
+fn default_zone_vel_max() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SampleZone {
+    pub wav_path: String,
+    #[serde(default = "default_sample_root_midi")]
+    pub root_midi: u8,
+    #[serde(default = "default_zone_key_min")]
+    pub key_min: u8,
+    #[serde(default = "default_zone_key_max")]
+    pub key_max: u8,
+    #[serde(default = "default_zone_vel_min")]
+    pub vel_min: f32,
+    #[serde(default = "default_zone_vel_max")]
+    pub vel_max: f32,
+    #[serde(default)]
+    pub round_robin_group: Option<String>,
+    #[serde(default)]
+    pub round_robin_index: u32,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub tune_cents: f32,
+}
+
+impl Default for SampleZone {
+    fn default() -> Self {
+        Self {
+            wav_path: String::new(),
+            root_midi: default_sample_root_midi(),
+            key_min: default_zone_key_min(),
+            key_max: default_zone_key_max(),
+            vel_min: default_zone_vel_min(),
+            vel_max: default_zone_vel_max(),
+            round_robin_group: None,
+            round_robin_index: 0,
+            gain_db: 0.0,
+            pan: 0.0,
+            tune_cents: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum InstrumentConfig {
@@ -154,6 +213,9 @@ pub enum InstrumentConfig {
         wav_path: String,
         #[serde(default = "default_sample_root_midi")]
         root_midi: u8,
+    },
+    Sampler {
+        zones: Vec<SampleZone>,
     },
     Synth {
         waveform: Waveform,

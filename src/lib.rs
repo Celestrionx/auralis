@@ -13,7 +13,7 @@ pub use graph::{
 };
 pub use model::{
     Adsr, Clip, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig,
-    LoopPoints, NoteEvent, Pattern, PitchEnvelope, Song, Track, UnisonConfig, Waveform,
+    LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, Song, Track, UnisonConfig, Waveform,
 };
 pub use prelint::{
     Archetype, AuditSeverity, ManifestAudit, PreLintFinding, analyze_manifest,

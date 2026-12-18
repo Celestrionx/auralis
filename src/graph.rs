@@ -2,7 +2,9 @@ use crate::model::{
     Bus, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig,
     NoteEvent, Song, Track,
 };
-use crate::sampler::{cubic_interpolate, get_or_load_sample, render_sample_track};
+use crate::sampler::{
+    cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
+};
 use crate::soundfont::render_soundfont_track;
 use crate::synth::{
     DeterministicNoise, calculate_envelope, generate_bandlimited_sample, naive_triangle,
@@ -78,6 +80,9 @@ fn render_raw_track(
                 (vec![0.0; total_samples], vec![0.0; total_samples])
             }
         },
+        InstrumentConfig::Sampler { zones } => {
+            render_sampler_track(events, zones, sample_rate, sec_per_beat, total_samples)
+        }
         InstrumentConfig::Synth { .. } => render_synth_track(
             &track.instrument,
             events,
@@ -116,7 +121,7 @@ fn compile_song_internal(
         let release = match &track.instrument {
             InstrumentConfig::Synth { adsr, .. } => adsr.release_sec,
             InstrumentConfig::SoundFont { .. } => 0.5,
-            InstrumentConfig::Sample { .. } => 0.05,
+            InstrumentConfig::Sample { .. } | InstrumentConfig::Sampler { .. } => 0.05,
         };
         for ev in events {
             let note_end = (ev.start_beats + ev.duration_beats) * sec_per_beat + release;
