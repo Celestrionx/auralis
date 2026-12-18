@@ -10,7 +10,7 @@
 </p>
 
 ## For AI Agents
-See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0020`).
+See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0021`).
 
 ## Capabilities (`v0.2.1`)
 - **Declarative Composition**: JSON/YAML `Song` manifests with reusable `Pattern` definitions, track `Clip` scheduling (`repeat`, `transpose_semitones`, `velocity_scale`), chords, portamento (`slide_to_midi`), and seamless `LoopPoints`.
@@ -19,7 +19,7 @@ See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural bound
   - `Synth`: 2× oversampled PolyBLEP band-limited oscillators (saw/square/leaky-integrated triangle), exponential ADSR & pitch envelopes, velocity/keytrack-modulated per-note `FilterEnvelope`, unison detune with constant-power stereo spread, vibrato LFO, 2-op FM synthesis, and percussion/noise synthesis.
   - `SoundFont`: Cached SF2 rendering via `rustysynth` with block-based MIDI pitch bend and CC64 damper sustain.
   - `Sample`: Cached external WAV one-shot and pitched/glide playback (`InstrumentConfig::Sample { wav_path, root_midi }`) with Catmull-Rom cubic resampling and graceful missing-file fallback.
-- **Deterministic Parallel DSP & FX**: Multi-threaded track rendering (`std::thread::scope`), parametric `Eq` (low-shelf/peak/high-shelf bands, up to 8), post-fader send/return `buses` for shared reverb/delay/parallel compression, resonant `LowPass` / `HighPass` / `BandPass` biquad filters, beat-synced `FilterSweep`, 2× oversampled `Saturate`/`SoftClip` waveshaping, `Compressor`, track-keyed `Sidechain` ducking, `StereoWidth`, tempo-synced ping-pong `Delay`, Schroeder stereo `Reverb`, and `master_fx`.
+- **Deterministic Parallel DSP & FX**: Multi-threaded track rendering (`std::thread::scope`), parametric `Eq` (low-shelf/peak/high-shelf bands, up to 8), post-fader send/return `buses` for shared reverb/delay/parallel compression, generic IR `Convolve` engine (mono/stereo WAV, auto-resample, FFT partitioned cab/reverb impulse responses), resonant `LowPass` / `HighPass` / `BandPass` biquad filters, beat-synced `FilterSweep`, 2× oversampled `Saturate`/`SoftClip` waveshaping, `Compressor`, track-keyed `Sidechain` ducking, `StereoWidth`, tempo-synced ping-pong `Delay`, Schroeder stereo `Reverb`, and `master_fx`.
 - **Game & DAW Export**: 32-bit/16-bit WAV with RIFF `smpl` loop chunks, OGG Vorbis with `LOOPSTART`/`LOOPLENGTH` tags (via `ffmpeg`), and equal-length `--stems` export.
 - **Closed-Loop Auditory Telemetry**: Peak/RMS dBFS, crest factor, stereo correlation, side-to-mid ratio, 32-window Hann FFT spectral energy ratios, time-sliced `sections`, and automated mix `diagnostics`.
 - **MCP Server**: Built-in stdio server exposing `auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, plus `prompts` and `resources` serving all 4 `skills/`.

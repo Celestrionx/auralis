@@ -2,12 +2,14 @@ use crate::model::{
     Bus, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig,
     NoteEvent, Song, Track,
 };
-use crate::sampler::render_sample_track;
+use crate::sampler::{cubic_interpolate, get_or_load_sample, render_sample_track};
 use crate::soundfont::render_soundfont_track;
 use crate::synth::{
     DeterministicNoise, calculate_envelope, generate_bandlimited_sample, naive_triangle,
 };
 use hound::{WavSpec, WavWriter};
+use rustfft::FftPlanner;
+use rustfft::num_complex::Complex;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, SQRT_2};
 use std::fs::OpenOptions;
@@ -124,11 +126,21 @@ fn compile_song_internal(
         }
     }
 
-    let has_tail_fx = song.loop_points.is_none()
-        && (has_spatial_fx(&song.master_fx)
-            || song.tracks.iter().any(|t| has_spatial_fx(&t.fx))
-            || song.buses.iter().any(|b| has_spatial_fx(&b.fx)));
-    let tail_sec = if has_tail_fx { 1.0_f32 } else { 0.1_f32 };
+    let mut tail_sec = 0.1_f32;
+    if song.loop_points.is_none() {
+        let chain_tail = |fx_list: &[FxConfig]| -> f32 {
+            let spatial = if has_spatial_fx(fx_list) { 1.0 } else { 0.0 };
+            spatial + convolve_ir_tail_sec(fx_list)
+        };
+        let mut max_fx_tail = chain_tail(&song.master_fx);
+        for track in &song.tracks {
+            max_fx_tail = max_fx_tail.max(chain_tail(&track.fx));
+        }
+        for bus in &song.buses {
+            max_fx_tail = max_fx_tail.max(chain_tail(&bus.fx));
+        }
+        tail_sec = tail_sec.max(max_fx_tail);
+    }
 
     let total_samples = ((total_duration_sec + tail_sec) * sample_rate as f32).ceil() as usize;
 
@@ -331,6 +343,18 @@ fn has_spatial_fx(fx_list: &[FxConfig]) -> bool {
     fx_list
         .iter()
         .any(|fx| matches!(fx, FxConfig::Delay { .. } | FxConfig::Reverb { .. }))
+}
+
+fn convolve_ir_tail_sec(fx_list: &[FxConfig]) -> f32 {
+    fx_list
+        .iter()
+        .filter_map(|fx| match fx {
+            FxConfig::Convolve { ir_path, .. } => get_or_load_sample(ir_path)
+                .ok()
+                .map(|sample| sample.left.len() as f32 / sample.sample_rate.max(1) as f32),
+            _ => None,
+        })
+        .sum()
 }
 
 fn render_synth_track(
@@ -626,6 +650,146 @@ fn apply_eq_band(left: &mut [f32], right: &mut [f32], sample_rate: u32, band: &E
     let (b0, b1, b2, a1, a2) = eq_band_coeffs(sample_rate, band);
     apply_biquad_channel(left, b0, b1, b2, a1, a2);
     apply_biquad_channel(right, b0, b1, b2, a1, a2);
+}
+
+const CONV_BLOCK: usize = 1024;
+
+fn resample_ir(samples: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    if src_rate == dst_rate || src_rate == 0 || dst_rate == 0 {
+        return samples.to_vec();
+    }
+    let ratio = src_rate as f64 / dst_rate as f64;
+    let out_len = ((samples.len() as f64) / ratio).round().max(1.0) as usize;
+    let last = samples.len() - 1;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let src_pos = i as f64 * ratio;
+        let idx0 = (src_pos.floor() as usize).min(last);
+        let frac = (src_pos - idx0 as f64) as f32;
+        let im1 = idx0.saturating_sub(1);
+        let ip1 = (idx0 + 1).min(last);
+        let ip2 = (idx0 + 2).min(last);
+        out.push(cubic_interpolate(
+            samples[im1],
+            samples[idx0],
+            samples[ip1],
+            samples[ip2],
+            frac,
+        ));
+    }
+    out
+}
+
+/// Uniform partitioned overlap-save convolution with 1024-sample IR partitions.
+fn convolve_channel(input: &[f32], ir: &[f32]) -> Vec<f32> {
+    if input.is_empty() || ir.is_empty() {
+        return vec![0.0_f32; input.len()];
+    }
+    let block = CONV_BLOCK;
+    let fft_len = block * 2;
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(fft_len);
+    let ifft = planner.plan_fft_inverse(fft_len);
+
+    let partitions = ir.len().div_ceil(block);
+    let mut ir_spectra: Vec<Vec<Complex<f32>>> = Vec::with_capacity(partitions);
+    for p in 0..partitions {
+        let mut buf = vec![Complex::new(0.0_f32, 0.0_f32); fft_len];
+        let start = p * block;
+        let end = (start + block).min(ir.len());
+        for (i, &v) in ir[start..end].iter().enumerate() {
+            buf[i] = Complex::new(v, 0.0);
+        }
+        fft.process(&mut buf);
+        ir_spectra.push(buf);
+    }
+
+    let mut history: Vec<Vec<Complex<f32>>> =
+        vec![vec![Complex::new(0.0_f32, 0.0_f32); fft_len]; partitions];
+    let num_blocks = input.len().div_ceil(block);
+    let mut output = Vec::with_capacity(num_blocks * block);
+    let mut x_buf = vec![Complex::new(0.0_f32, 0.0_f32); fft_len];
+    let mut y_buf = vec![Complex::new(0.0_f32, 0.0_f32); fft_len];
+    let mut prev_input = vec![0.0_f32; block];
+    let inv_len = 1.0_f32 / fft_len as f32;
+
+    for b in 0..num_blocks {
+        let start = b * block;
+        let end = (start + block).min(input.len());
+        for i in 0..block {
+            let cur = if start + i < end {
+                input[start + i]
+            } else {
+                0.0
+            };
+            x_buf[i] = Complex::new(prev_input[i], 0.0);
+            x_buf[block + i] = Complex::new(cur, 0.0);
+            prev_input[i] = cur;
+        }
+        fft.process(&mut x_buf);
+        history.rotate_right(1);
+        history[0].copy_from_slice(&x_buf);
+
+        y_buf.fill(Complex::new(0.0_f32, 0.0_f32));
+        for p in 0..partitions {
+            let h = &ir_spectra[p];
+            let x = &history[p];
+            for i in 0..fft_len {
+                y_buf[i] += x[i] * h[i];
+            }
+        }
+        ifft.process(&mut y_buf);
+        for i in 0..block {
+            output.push(y_buf[block + i].re * inv_len);
+        }
+    }
+    output.truncate(input.len());
+    output
+}
+
+fn apply_convolution_fx(
+    left: &mut [f32],
+    right: &mut [f32],
+    ir_path: &str,
+    mix: f32,
+    gain_db: f32,
+    sample_rate: u32,
+) {
+    let wet = mix.clamp(0.0, 1.0);
+    if wet <= 0.0 {
+        return;
+    }
+    let sample = match get_or_load_sample(ir_path) {
+        Ok(sample) => sample,
+        Err(err) => {
+            eprintln!("Warning: Failed to load IR '{}': {}", ir_path, err);
+            return;
+        }
+    };
+    if sample.left.is_empty() || sample.right.is_empty() {
+        eprintln!("Warning: IR '{}' is empty; bypassing convolve", ir_path);
+        return;
+    }
+
+    let gain = 10.0_f32.powf(gain_db.clamp(-60.0, 36.0) / 20.0);
+    let ir_left: Vec<f32> = resample_ir(&sample.left, sample.sample_rate, sample_rate)
+        .into_iter()
+        .map(|v| v * gain)
+        .collect();
+    let ir_right: Vec<f32> = resample_ir(&sample.right, sample.sample_rate, sample_rate)
+        .into_iter()
+        .map(|v| v * gain)
+        .collect();
+    let wet_left = convolve_channel(left, &ir_left);
+    let wet_right = convolve_channel(right, &ir_right);
+    let dry = 1.0 - wet;
+    for i in 0..left.len() {
+        left[i] = left[i] * dry + wet_left[i] * wet;
+        right[i] = right[i] * dry + wet_right[i] * wet;
+    }
 }
 
 fn apply_time_varying_biquad<F>(
@@ -1032,6 +1196,13 @@ fn apply_stereo_fx(
 ) {
     for fx in fx_list {
         match fx {
+            FxConfig::Convolve {
+                ir_path,
+                mix,
+                gain_db,
+            } => {
+                apply_convolution_fx(left, right, ir_path, *mix, *gain_db, sample_rate);
+            }
             FxConfig::Eq { bands } => {
                 if bands.len() > 8 {
                     eprintln!(

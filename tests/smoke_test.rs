@@ -13,6 +13,7 @@ use auralis::resolve_asset_path;
 use auralis::sampler::cubic_interpolate;
 use auralis::synth::{DeterministicNoise, calculate_envelope, generate_sample};
 use auralis::telemetry::analyze_audio;
+use hound::{SampleFormat, WavSpec, WavWriter};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use serde_json::{Value, json};
@@ -2776,4 +2777,273 @@ fn test_bus_eq_determinism_and_manifest_compatibility() {
     assert!(!first.samples.is_empty());
     assert_eq!(first.samples, second.samples);
     assert!(first.samples.iter().all(|s| s.is_finite()));
+}
+
+fn write_test_ir_wav(path: &std::path::Path, sample_rate: u32, channels: u16, samples: &[f32]) {
+    let spec = WavSpec {
+        channels,
+        sample_rate,
+        bits_per_sample: 16,
+        sample_format: SampleFormat::Int,
+    };
+    let mut writer = WavWriter::create(path, spec).expect("create IR wav");
+    for &s in samples {
+        writer
+            .write_sample((s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .expect("write IR sample");
+    }
+    writer.finalize().expect("finalize IR wav");
+}
+
+fn temp_ir_path(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("auralis_ir_{}_{}.wav", std::process::id(), tag))
+}
+
+#[test]
+fn test_convolution_impulse_mix_gain_and_bus() {
+    let ir_path = temp_ir_path("taps");
+    write_test_ir_wav(&ir_path, 44100, 1, &[0.5, 0.25]);
+    let ir_str = ir_path.to_string_lossy().to_string();
+    let c0 = 16_384.0_f32 / 32_767.0;
+    let c1 = 8_192.0_f32 / 32_767.0;
+
+    let dry = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let wet = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: ir_str.clone(),
+            mix: 1.0,
+            gain_db: 0.0,
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    assert_eq!(dry.samples.len(), wet.samples.len());
+    for i in 0..dry.samples.len() {
+        let cur = dry.samples[i];
+        let prev = if i >= 2 { dry.samples[i - 2] } else { 0.0 };
+        let expected = c0 * cur + c1 * prev;
+        assert!(
+            (wet.samples[i] - expected).abs() < 5e-4,
+            "convolution tap mismatch at {i}: got {} expected {expected}",
+            wet.samples[i]
+        );
+    }
+
+    let half = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: ir_str.clone(),
+            mix: 0.5,
+            gain_db: 0.0,
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    for i in 0..dry.samples.len() {
+        let cur = dry.samples[i];
+        let prev = if i >= 2 { dry.samples[i - 2] } else { 0.0 };
+        let wet_sig = c0 * cur + c1 * prev;
+        let expected = cur * 0.5 + wet_sig * 0.5;
+        assert!(
+            (half.samples[i] - expected).abs() < 5e-4,
+            "half-mix convolution mismatch at {i}: got {} expected {expected}",
+            half.samples[i]
+        );
+    }
+
+    let boosted = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: ir_str.clone(),
+            mix: 1.0,
+            gain_db: 6.0206,
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    for i in 0..dry.samples.len() {
+        let cur = dry.samples[i];
+        let prev = if i >= 2 { dry.samples[i - 2] } else { 0.0 };
+        let expected = 2.0 * (c0 * cur + c1 * prev);
+        assert!(
+            (boosted.samples[i] - expected).abs() < 2e-3,
+            "gain_db convolution mismatch at {i}: got {} expected {expected}",
+            boosted.samples[i]
+        );
+    }
+
+    let bus = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![],
+        vec![Send {
+            bus: "cab".to_string(),
+            amount: 1.0,
+        }],
+        vec![Bus {
+            id: "cab".to_string(),
+            fx: vec![FxConfig::Convolve {
+                ir_path: ir_str,
+                mix: 1.0,
+                gain_db: 0.0,
+            }],
+        }],
+        vec![],
+    ));
+    for i in 0..dry.samples.len() {
+        let cur = dry.samples[i];
+        let prev = if i >= 2 { dry.samples[i - 2] } else { 0.0 };
+        let expected = cur + c0 * cur + c1 * prev;
+        assert!(
+            (bus.samples[i] - expected).abs() < 5e-4,
+            "bus convolution mismatch at {i}: got {} expected {expected}",
+            bus.samples[i]
+        );
+    }
+    let _ = std::fs::remove_file(&ir_path);
+}
+
+#[test]
+fn test_convolution_tail_resample_and_stereo_ir() {
+    let sr = 22_050_u32;
+    let ir_len = (sr as f32 * 0.25) as usize;
+    let mut samples = Vec::with_capacity(ir_len);
+    for i in 0..ir_len {
+        let t = i as f32 / sr as f32;
+        samples.push(0.6 * (-t / 0.12).exp() * (2.0 * PI * 220.0 * t).sin());
+    }
+    let long_path = temp_ir_path("long");
+    write_test_ir_wav(&long_path, sr, 1, &samples);
+
+    let dry = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let wet = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: long_path.to_string_lossy().to_string(),
+            mix: 1.0,
+            gain_db: 0.0,
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    assert!(
+        wet.samples.len() > dry.samples.len() + 10_000,
+        "IR tail should extend render: dry={} wet={}",
+        dry.samples.len(),
+        wet.samples.len()
+    );
+    assert!(wet.samples.iter().all(|s| s.is_finite()));
+    assert!(
+        wet.samples[..dry.samples.len()]
+            .iter()
+            .any(|s| s.abs() > 1e-3)
+    );
+    let tail = &wet.samples[dry.samples.len()..];
+    let tail_rms = (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt();
+    assert!(
+        tail_rms > 1e-4,
+        "expected nonzero resampled IR tail energy, got {tail_rms}"
+    );
+
+    let stereo_path = temp_ir_path("stereo");
+    write_test_ir_wav(&stereo_path, 44100, 2, &[0.5, 0.25]);
+    let stereo = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: stereo_path.to_string_lossy().to_string(),
+            mix: 1.0,
+            gain_db: 0.0,
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    let mut left_energy = 0.0_f64;
+    let mut right_energy = 0.0_f64;
+    for i in (0..stereo.samples.len()).step_by(2) {
+        left_energy += (stereo.samples[i] as f64).powi(2);
+        right_energy += (stereo.samples[i + 1] as f64).powi(2);
+    }
+    let ratio = (left_energy / right_energy).sqrt();
+    assert!(
+        (ratio - 2.0).abs() < 0.02,
+        "stereo IR channels should scale independently, ratio={ratio}"
+    );
+    let _ = std::fs::remove_file(&long_path);
+    let _ = std::fs::remove_file(&stereo_path);
+}
+
+#[test]
+fn test_convolution_missing_ir_bypass_serde_and_determinism() {
+    let dry = compile_song(&make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]));
+    let missing = compile_song(&make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: "assets/ir/does_not_exist.wav".to_string(),
+            mix: 1.0,
+            gain_db: 0.0,
+        }],
+        vec![],
+        vec![],
+        vec![],
+    ));
+    assert_eq!(dry.samples, missing.samples);
+
+    let fx: FxConfig =
+        serde_json::from_value(json!({"type":"convolve","ir_path":"cab.wav","mix":0.75}))
+            .expect("convolve FX should deserialize with default gain_db");
+    assert_eq!(
+        fx,
+        FxConfig::Convolve {
+            ir_path: "cab.wav".to_string(),
+            mix: 0.75,
+            gain_db: 0.0,
+        }
+    );
+    let serialized = serde_json::to_value(&fx).unwrap();
+    assert_eq!(serialized["type"], "convolve");
+    assert_eq!(serialized["gain_db"], 0.0);
+    assert_eq!(serialized["mix"], 0.75);
+
+    let ir_path = temp_ir_path("determinism");
+    write_test_ir_wav(&ir_path, 44100, 1, &[0.4, -0.2, 0.1, 0.05]);
+    let ir_str = ir_path.to_string_lossy().to_string();
+    let song = make_tone_song(
+        69,
+        1.0,
+        vec![FxConfig::Convolve {
+            ir_path: ir_str.clone(),
+            mix: 0.8,
+            gain_db: -3.0,
+        }],
+        vec![Send {
+            bus: "room".to_string(),
+            amount: 0.4,
+        }],
+        vec![Bus {
+            id: "room".to_string(),
+            fx: vec![FxConfig::Convolve {
+                ir_path: ir_str,
+                mix: 1.0,
+                gain_db: -6.0,
+            }],
+        }],
+        vec![FxConfig::SoftClip],
+    );
+    let first = compile_song(&song);
+    let second = compile_song(&song);
+    assert_eq!(first.samples, second.samples);
+    assert!(first.samples.iter().all(|s| s.is_finite()));
+    let _ = std::fs::remove_file(&ir_path);
 }

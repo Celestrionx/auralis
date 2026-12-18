@@ -385,6 +385,12 @@ pub enum FxConfig {
         drive: f32,
     },
     SoftClip,
+    Convolve {
+        ir_path: String,
+        mix: f32,
+        #[serde(default)]
+        gain_db: f32,
+    },
     Delay {
         delay_beats: f32,
         feedback: f32,
