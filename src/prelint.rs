@@ -4,6 +4,7 @@ use crate::model::{
     UnisonConfig, Waveform,
 };
 use crate::soundfont::resolve_asset_path;
+use crate::synth::drum_kit_default_voices;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -169,6 +170,7 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
             lfo,
             fm,
             filter_env,
+            timbre,
             ..
         } = &track.instrument
         {
@@ -185,6 +187,7 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                 && lfo.is_none()
                 && fm.is_none()
                 && filter_env.is_none()
+                && timbre.is_none()
                 && track.fx.is_empty();
 
             if is_bare_osc {
@@ -196,12 +199,21 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                         "Track '{}' uses a bare {:?} oscillator with no modulation or FX.",
                         track.id, waveform
                     ),
-                    fix_hint: "Add unison (with stereo_spread), fm, filter_env, lfo, or track fx (LowPass/Delay/Reverb/Saturate).".to_string(),
+                    fix_hint: "Add unison (with stereo_spread), fm, filter_env, lfo, timbre, or track fx (LowPass/Delay/Reverb/Saturate).".to_string(),
                 });
             }
 
             if has_low_note && pitch_env.is_none() && !has_highpass_or_sidechain(&track.fx) {
                 low_end_tracks_without_carve += 1;
+            }
+        } else if let InstrumentConfig::DrumKit { kit, voices } = &track.instrument {
+            let merged = drum_kit_default_voices(*kit);
+            if merged
+                .values()
+                .chain(voices.values())
+                .any(|v| v.pan.abs() > 0.02)
+            {
+                has_any_stereo_width = true;
             }
         } else if has_low_note && !has_highpass_or_sidechain(&track.fx) {
             low_end_tracks_without_carve += 1;
@@ -301,7 +313,7 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                     }
                 }
             }
-            InstrumentConfig::Synth { .. } => {}
+            InstrumentConfig::DrumKit { .. } | InstrumentConfig::Synth { .. } => {}
         }
     }
 
@@ -632,6 +644,7 @@ fn build_synthwave(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.04,
                     },
+                    timbre: None,
                     pitch_env: Some(PitchEnvelope {
                         drop_semitones: 36.0,
                         decay_sec: 0.055,
@@ -666,6 +679,7 @@ fn build_synthwave(tempo: f32) -> Song {
                         sustain_level: 0.55,
                         release_sec: 0.08,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: Some(UnisonConfig {
                         voices: 2,
@@ -728,6 +742,7 @@ fn build_synthwave(tempo: f32) -> Song {
                         sustain_level: 0.72,
                         release_sec: 0.5,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: Some(UnisonConfig {
                         voices: 4,
@@ -792,6 +807,7 @@ fn build_synthwave(tempo: f32) -> Song {
                         sustain_level: 0.2,
                         release_sec: 0.12,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -852,6 +868,7 @@ fn build_synthwave(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.02,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -935,6 +952,7 @@ fn build_ambient(tempo: f32) -> Song {
                         sustain_level: 0.8,
                         release_sec: 0.8,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -965,6 +983,7 @@ fn build_ambient(tempo: f32) -> Song {
                         sustain_level: 0.75,
                         release_sec: 1.0,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: Some(UnisonConfig {
                         voices: 5,
@@ -1022,6 +1041,7 @@ fn build_ambient(tempo: f32) -> Song {
                         sustain_level: 0.1,
                         release_sec: 0.9,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1147,6 +1167,7 @@ fn build_drill(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.03,
                     },
+                    timbre: None,
                     pitch_env: Some(PitchEnvelope {
                         drop_semitones: 34.0,
                         decay_sec: 0.045,
@@ -1180,6 +1201,7 @@ fn build_drill(tempo: f32) -> Song {
                         sustain_level: 0.7,
                         release_sec: 0.15,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1224,6 +1246,7 @@ fn build_drill(tempo: f32) -> Song {
                         sustain_level: 0.15,
                         release_sec: 0.25,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: Some(UnisonConfig {
                         voices: 3,
@@ -1273,6 +1296,7 @@ fn build_drill(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.015,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1462,6 +1486,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.02,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1493,6 +1518,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.08,
                     },
+                    timbre: None,
                     pitch_env: Some(PitchEnvelope {
                         drop_semitones: 42.0,
                         decay_sec: 0.08,
@@ -1521,6 +1547,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
                         sustain_level: 0.0,
                         release_sec: 0.25,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,

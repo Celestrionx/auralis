@@ -1,4 +1,5 @@
-use crate::model::{Adsr, FmConfig, Waveform};
+use crate::model::{Adsr, DrumKitPreset, DrumVoice, FmConfig, Waveform};
+use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
 const EXP_ENV_K: f32 = 5.0;
@@ -39,10 +40,16 @@ fn poly_blep(t: f32, dt: f32) -> f32 {
     }
 }
 
-fn bandlimited_square(phase_cycles: f32, dt: f32) -> f32 {
+pub fn bandlimited_pulse(phase_cycles: f32, dt: f32, duty: f32) -> f32 {
     let t = phase_cycles.rem_euclid(1.0);
-    let naive = if t < 0.5 { 1.0 } else { -1.0 };
-    naive + poly_blep(t, dt) - poly_blep((t + 0.5).rem_euclid(1.0), dt)
+    let d = duty.clamp(0.05, 0.95);
+    let naive = if t < d { 1.0 } else { -1.0 };
+    let dc_offset = 2.0 * d - 1.0;
+    naive + poly_blep(t, dt) - poly_blep((t - d).rem_euclid(1.0), dt) - dc_offset
+}
+
+fn bandlimited_square(phase_cycles: f32, dt: f32) -> f32 {
+    bandlimited_pulse(phase_cycles, dt, 0.5)
 }
 
 pub fn naive_triangle(phase_cycles: f32) -> f32 {
@@ -144,4 +151,359 @@ pub fn calculate_envelope(time_sec: f32, duration_sec: f32, adsr: &Adsr) -> f32 
             adsr.sustain_level * exp_decay_curve(release_t / adsr.release_sec)
         }
     }
+}
+
+/// Short deterministic attack transient combining a pitched impulse and noise burst.
+pub fn transient_click_sample(time_sec: f32, noise: &mut DeterministicNoise) -> f32 {
+    if time_sec < 0.0 || time_sec > 0.008 {
+        return 0.0;
+    }
+    let env = (-time_sec / 0.0011).exp();
+    let tone = (2.0 * PI * 2200.0 * time_sec).sin();
+    env * (0.65 * tone + 0.35 * noise.next_sample())
+}
+
+pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice> {
+    let mut map = BTreeMap::new();
+    match preset {
+        DrumKitPreset::PunchyModern => {
+            // 36: Kick
+            map.insert(
+                36,
+                DrumVoice {
+                    body_waveform: Waveform::Sine,
+                    body_freq_hz: 52.0,
+                    pitch_drop_semitones: 28.0,
+                    pitch_decay_sec: 0.035,
+                    body_decay_sec: 0.28,
+                    noise_mix: 0.06,
+                    noise_cutoff_hz: 1800.0,
+                    noise_q: 0.8,
+                    noise_decay_sec: 0.025,
+                    click_amount: 0.45,
+                    drive: 1.45,
+                    gain_db: 1.0,
+                    pan: 0.0,
+                    choke_group: None,
+                },
+            );
+            // 37: Rim / Side Stick
+            map.insert(
+                37,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 420.0,
+                    pitch_drop_semitones: 7.0,
+                    pitch_decay_sec: 0.012,
+                    body_decay_sec: 0.045,
+                    noise_mix: 0.25,
+                    noise_cutoff_hz: 3200.0,
+                    noise_q: 2.2,
+                    noise_decay_sec: 0.03,
+                    click_amount: 0.55,
+                    drive: 1.2,
+                    gain_db: -2.0,
+                    pan: -0.1,
+                    choke_group: None,
+                },
+            );
+            // 38: Snare
+            map.insert(
+                38,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 188.0,
+                    pitch_drop_semitones: 12.0,
+                    pitch_decay_sec: 0.03,
+                    body_decay_sec: 0.14,
+                    noise_mix: 0.8,
+                    noise_cutoff_hz: 2900.0,
+                    noise_q: 0.9,
+                    noise_decay_sec: 0.17,
+                    click_amount: 0.35,
+                    drive: 1.35,
+                    gain_db: 0.0,
+                    pan: 0.0,
+                    choke_group: None,
+                },
+            );
+            // 39: Clap
+            map.insert(
+                39,
+                DrumVoice {
+                    body_waveform: Waveform::Sine,
+                    body_freq_hz: 220.0,
+                    pitch_drop_semitones: 4.0,
+                    pitch_decay_sec: 0.015,
+                    body_decay_sec: 0.04,
+                    noise_mix: 1.0,
+                    noise_cutoff_hz: 1750.0,
+                    noise_q: 1.4,
+                    noise_decay_sec: 0.18,
+                    click_amount: 0.5,
+                    drive: 1.4,
+                    gain_db: -1.0,
+                    pan: -0.08,
+                    choke_group: None,
+                },
+            );
+            // 42: Closed Hi-Hat (choke group 1)
+            map.insert(
+                42,
+                DrumVoice {
+                    body_waveform: Waveform::Square,
+                    body_freq_hz: 320.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.025,
+                    noise_mix: 1.0,
+                    noise_cutoff_hz: 7500.0,
+                    noise_q: 1.2,
+                    noise_decay_sec: 0.045,
+                    click_amount: 0.25,
+                    drive: 1.1,
+                    gain_db: -3.5,
+                    pan: 0.18,
+                    choke_group: Some(1),
+                },
+            );
+            // 46: Open Hi-Hat (choke group 1)
+            map.insert(
+                46,
+                DrumVoice {
+                    body_waveform: Waveform::Square,
+                    body_freq_hz: 320.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.04,
+                    noise_mix: 1.0,
+                    noise_cutoff_hz: 6800.0,
+                    noise_q: 1.1,
+                    noise_decay_sec: 0.34,
+                    click_amount: 0.25,
+                    drive: 1.1,
+                    gain_db: -3.0,
+                    pan: 0.22,
+                    choke_group: Some(1),
+                },
+            );
+            // 41/45/48: Low/Mid/High Toms
+            for (midi, freq, pan) in [(41, 88.0, -0.25), (45, 118.0, 0.0), (48, 152.0, 0.25)] {
+                map.insert(
+                    midi,
+                    DrumVoice {
+                        body_waveform: Waveform::Sine,
+                        body_freq_hz: freq,
+                        pitch_drop_semitones: 11.0,
+                        pitch_decay_sec: 0.06,
+                        body_decay_sec: 0.24,
+                        noise_mix: 0.12,
+                        noise_cutoff_hz: 1600.0,
+                        noise_q: 1.0,
+                        noise_decay_sec: 0.06,
+                        click_amount: 0.25,
+                        drive: 1.2,
+                        gain_db: -1.0,
+                        pan,
+                        choke_group: None,
+                    },
+                );
+            }
+        }
+        DrumKitPreset::Analog808 => {
+            map.insert(
+                36,
+                DrumVoice {
+                    body_waveform: Waveform::Sine,
+                    body_freq_hz: 44.0,
+                    pitch_drop_semitones: 22.0,
+                    pitch_decay_sec: 0.055,
+                    body_decay_sec: 0.52,
+                    noise_mix: 0.03,
+                    noise_cutoff_hz: 1200.0,
+                    noise_q: 0.7,
+                    noise_decay_sec: 0.02,
+                    click_amount: 0.25,
+                    drive: 1.25,
+                    gain_db: 1.0,
+                    pan: 0.0,
+                    choke_group: None,
+                },
+            );
+            map.insert(
+                38,
+                DrumVoice {
+                    body_waveform: Waveform::Sine,
+                    body_freq_hz: 180.0,
+                    pitch_drop_semitones: 8.0,
+                    pitch_decay_sec: 0.025,
+                    body_decay_sec: 0.12,
+                    noise_mix: 0.7,
+                    noise_cutoff_hz: 2400.0,
+                    noise_q: 0.85,
+                    noise_decay_sec: 0.15,
+                    click_amount: 0.25,
+                    drive: 1.2,
+                    gain_db: -0.5,
+                    pan: 0.0,
+                    choke_group: None,
+                },
+            );
+            map.insert(
+                39,
+                DrumVoice {
+                    body_waveform: Waveform::Sine,
+                    body_freq_hz: 210.0,
+                    pitch_drop_semitones: 3.0,
+                    pitch_decay_sec: 0.012,
+                    body_decay_sec: 0.035,
+                    noise_mix: 1.0,
+                    noise_cutoff_hz: 1450.0,
+                    noise_q: 1.3,
+                    noise_decay_sec: 0.21,
+                    click_amount: 0.45,
+                    drive: 1.3,
+                    gain_db: -1.5,
+                    pan: -0.06,
+                    choke_group: None,
+                },
+            );
+            map.insert(
+                42,
+                DrumVoice {
+                    body_waveform: Waveform::Square,
+                    body_freq_hz: 410.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.02,
+                    noise_mix: 1.0,
+                    noise_cutoff_hz: 8200.0,
+                    noise_q: 1.5,
+                    noise_decay_sec: 0.04,
+                    click_amount: 0.2,
+                    drive: 1.05,
+                    gain_db: -4.0,
+                    pan: 0.16,
+                    choke_group: Some(1),
+                },
+            );
+            map.insert(
+                46,
+                DrumVoice {
+                    body_waveform: Waveform::Square,
+                    body_freq_hz: 410.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.04,
+                    noise_mix: 1.0,
+                    noise_cutoff_hz: 7600.0,
+                    noise_q: 1.3,
+                    noise_decay_sec: 0.38,
+                    click_amount: 0.2,
+                    drive: 1.05,
+                    gain_db: -3.5,
+                    pan: 0.2,
+                    choke_group: Some(1),
+                },
+            );
+        }
+        DrumKitPreset::LofiDusty => {
+            map.insert(
+                36,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 58.0,
+                    pitch_drop_semitones: 18.0,
+                    pitch_decay_sec: 0.032,
+                    body_decay_sec: 0.22,
+                    noise_mix: 0.1,
+                    noise_cutoff_hz: 950.0,
+                    noise_q: 0.8,
+                    noise_decay_sec: 0.04,
+                    click_amount: 0.18,
+                    drive: 1.75,
+                    gain_db: 0.5,
+                    pan: 0.0,
+                    choke_group: None,
+                },
+            );
+            map.insert(
+                38,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 165.0,
+                    pitch_drop_semitones: 9.0,
+                    pitch_decay_sec: 0.028,
+                    body_decay_sec: 0.13,
+                    noise_mix: 0.65,
+                    noise_cutoff_hz: 1650.0,
+                    noise_q: 0.9,
+                    noise_decay_sec: 0.18,
+                    click_amount: 0.18,
+                    drive: 1.55,
+                    gain_db: -0.5,
+                    pan: 0.0,
+                    choke_group: None,
+                },
+            );
+            map.insert(
+                39,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 195.0,
+                    pitch_drop_semitones: 3.0,
+                    pitch_decay_sec: 0.015,
+                    body_decay_sec: 0.04,
+                    noise_mix: 0.95,
+                    noise_cutoff_hz: 1350.0,
+                    noise_q: 1.2,
+                    noise_decay_sec: 0.16,
+                    click_amount: 0.25,
+                    drive: 1.5,
+                    gain_db: -1.5,
+                    pan: -0.1,
+                    choke_group: None,
+                },
+            );
+            map.insert(
+                42,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 280.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.025,
+                    noise_mix: 0.95,
+                    noise_cutoff_hz: 4400.0,
+                    noise_q: 1.1,
+                    noise_decay_sec: 0.055,
+                    click_amount: 0.12,
+                    drive: 1.3,
+                    gain_db: -4.5,
+                    pan: 0.15,
+                    choke_group: Some(1),
+                },
+            );
+            map.insert(
+                46,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 280.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.035,
+                    noise_mix: 0.95,
+                    noise_cutoff_hz: 4100.0,
+                    noise_q: 1.1,
+                    noise_decay_sec: 0.28,
+                    click_amount: 0.12,
+                    drive: 1.3,
+                    gain_db: -4.0,
+                    pan: 0.2,
+                    choke_group: Some(1),
+                },
+            );
+        }
+    }
+    map
 }

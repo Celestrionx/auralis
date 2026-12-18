@@ -297,6 +297,11 @@ pub enum InstrumentConfig {
     Sampler {
         zones: Vec<SampleZone>,
     },
+    DrumKit {
+        kit: DrumKitPreset,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        voices: BTreeMap<u8, DrumVoice>,
+    },
     Synth {
         waveform: Waveform,
         #[serde(default)]
@@ -311,7 +316,116 @@ pub enum InstrumentConfig {
         fm: Option<FmConfig>,
         #[serde(default)]
         filter_env: Option<FilterEnvelope>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timbre: Option<SynthTimbre>,
     },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct SynthTimbre {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sub_osc_mix: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub noise_mix: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub transient_click: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pwm_duty: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DrumKitPreset {
+    #[default]
+    PunchyModern,
+    #[serde(rename = "analog_808")]
+    Analog808,
+    LofiDusty,
+}
+
+fn default_drum_body_waveform() -> Waveform {
+    Waveform::Sine
+}
+
+fn default_drum_body_freq_hz() -> f32 {
+    55.0
+}
+
+fn default_drum_pitch_decay_sec() -> f32 {
+    0.04
+}
+
+fn default_drum_body_decay_sec() -> f32 {
+    0.25
+}
+
+fn default_drum_noise_cutoff_hz() -> f32 {
+    2400.0
+}
+
+fn default_drum_noise_q() -> f32 {
+    1.0
+}
+
+fn default_drum_noise_decay_sec() -> f32 {
+    0.12
+}
+
+fn default_drum_drive() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct DrumVoice {
+    #[serde(default = "default_drum_body_waveform")]
+    pub body_waveform: Waveform,
+    #[serde(default = "default_drum_body_freq_hz")]
+    pub body_freq_hz: f32,
+    #[serde(default)]
+    pub pitch_drop_semitones: f32,
+    #[serde(default = "default_drum_pitch_decay_sec")]
+    pub pitch_decay_sec: f32,
+    #[serde(default = "default_drum_body_decay_sec")]
+    pub body_decay_sec: f32,
+    #[serde(default)]
+    pub noise_mix: f32,
+    #[serde(default = "default_drum_noise_cutoff_hz")]
+    pub noise_cutoff_hz: f32,
+    #[serde(default = "default_drum_noise_q")]
+    pub noise_q: f32,
+    #[serde(default = "default_drum_noise_decay_sec")]
+    pub noise_decay_sec: f32,
+    #[serde(default)]
+    pub click_amount: f32,
+    #[serde(default = "default_drum_drive")]
+    pub drive: f32,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choke_group: Option<u8>,
+}
+
+impl Default for DrumVoice {
+    fn default() -> Self {
+        Self {
+            body_waveform: default_drum_body_waveform(),
+            body_freq_hz: default_drum_body_freq_hz(),
+            pitch_drop_semitones: 0.0,
+            pitch_decay_sec: default_drum_pitch_decay_sec(),
+            body_decay_sec: default_drum_body_decay_sec(),
+            noise_mix: 0.0,
+            noise_cutoff_hz: default_drum_noise_cutoff_hz(),
+            noise_q: default_drum_noise_q(),
+            noise_decay_sec: default_drum_noise_decay_sec(),
+            click_amount: 0.0,
+            drive: default_drum_drive(),
+            gain_db: 0.0,
+            pan: 0.0,
+            choke_group: None,
+        }
+    }
 }
 
 fn default_filter_q() -> f32 {

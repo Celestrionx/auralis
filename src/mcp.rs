@@ -1,6 +1,7 @@
 use crate::graph::{compile_song, export_audio, read_wav_loop_points};
 use crate::model::Song;
 use crate::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
+use crate::recipes::{get_recipe, list_recipes, parse_recipe_category};
 use crate::soundfont::get_or_load_soundfont;
 use crate::telemetry::analyze_audio;
 use serde_json::{Value, json};
@@ -279,6 +280,30 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                             },
                             "required": ["wav_path"]
                         }
+                    },
+                    {
+                        "name": "auralis_list_recipes",
+                        "description": "List curated drum_kit, synth_timbre, mix_chain, and mastering recipes",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "category": {
+                                    "type": "string",
+                                    "enum": ["drum_kit", "synth_timbre", "mix_chain", "mastering"]
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "name": "auralis_get_recipe",
+                        "description": "Fetch full composable JSON snippet for a specific recipe id",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string" }
+                            },
+                            "required": ["id"]
+                        }
                     }
                 ]
             }
@@ -379,6 +404,54 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                             Ok(json_out) => mcp_text(json_out),
                             Err(e) => mcp_error(format!("WAV evaluation error: {}", e)),
                         }
+                    }
+                }
+                "auralis_list_recipes" => {
+                    let cat_opt = arguments.get("category").and_then(|c| c.as_str());
+                    match cat_opt {
+                        Some(raw) => match parse_recipe_category(raw) {
+                            Ok(cat) => {
+                                let summaries: Vec<Value> = list_recipes(Some(cat))
+                                    .into_iter()
+                                    .map(|r| {
+                                        json!({
+                                            "id": r.id,
+                                            "name": r.name,
+                                            "category": r.category,
+                                            "description": r.description,
+                                        })
+                                    })
+                                    .collect();
+                                mcp_text(
+                                    serde_json::to_string_pretty(&summaries).unwrap_or_default(),
+                                )
+                            }
+                            Err(e) => mcp_error(e),
+                        },
+                        None => {
+                            let summaries: Vec<Value> = list_recipes(None)
+                                .into_iter()
+                                .map(|r| {
+                                    json!({
+                                        "id": r.id,
+                                        "name": r.name,
+                                        "category": r.category,
+                                        "description": r.description,
+                                    })
+                                })
+                                .collect();
+                            mcp_text(serde_json::to_string_pretty(&summaries).unwrap_or_default())
+                        }
+                    }
+                }
+                "auralis_get_recipe" => {
+                    let recipe_id = arguments.get("id").and_then(|s| s.as_str()).unwrap_or("");
+                    if recipe_id.is_empty() {
+                        mcp_error("Missing required argument: id")
+                    } else if let Some(recipe) = get_recipe(recipe_id) {
+                        mcp_text(serde_json::to_string_pretty(&recipe).unwrap_or_default())
+                    } else {
+                        mcp_error(format!("Unknown recipe: {}", recipe_id))
                     }
                 }
                 _ => mcp_error(format!("Unknown tool: {}", tool_name)),

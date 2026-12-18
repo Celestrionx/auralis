@@ -4,12 +4,13 @@ use auralis::graph::{
 };
 use auralis::mcp::handle_mcp_request;
 use auralis::model::{
-    Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, Clip, EqBand,
-    EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, InstrumentConfig, LfoConfig,
-    LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, Send, SendTap, Song, Track,
-    UnisonConfig, Waveform,
+    Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, Clip,
+    DrumKitPreset, DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig,
+    FxConfig, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope,
+    SampleZone, Send, SendTap, Song, SynthTimbre, Track, UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
+use auralis::recipes::{RecipeCategory, get_recipe, list_recipes};
 use auralis::resolve_asset_path;
 use auralis::sampler::cubic_interpolate;
 use auralis::synth::{DeterministicNoise, calculate_envelope, generate_sample};
@@ -48,6 +49,7 @@ fn test_manifest_roundtrip() {
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Noise,
                 adsr: Adsr::default(),
+                timbre: None,
                 pitch_env: Some(PitchEnvelope {
                     drop_semitones: 24.0,
                     decay_sec: 0.05,
@@ -217,6 +219,7 @@ fn test_percussion_synthesis() {
                         sustain_level: 0.0,
                         release_sec: 0.03,
                     },
+                    timbre: None,
                     pitch_env: Some(PitchEnvelope {
                         drop_semitones: 36.0,
                         decay_sec: 0.04,
@@ -251,6 +254,7 @@ fn test_percussion_synthesis() {
                         sustain_level: 0.0,
                         release_sec: 0.02,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -317,6 +321,7 @@ fn test_stereo_panning_and_chords() {
                         sustain_level: 0.7,
                         release_sec: 0.2,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -344,6 +349,7 @@ fn test_stereo_panning_and_chords() {
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
                     adsr: Adsr::default(),
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -408,6 +414,7 @@ fn test_seamless_loop_metadata_export_and_read() {
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
                 adsr: Adsr::default(),
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -482,6 +489,7 @@ fn test_portamento_glide_and_phase_continuity() {
                     sustain_level: 0.8,
                     release_sec: 0.05,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -541,6 +549,7 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sawtooth,
                 adsr: Adsr::default(),
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -607,6 +616,7 @@ fn test_tempo_delay_and_schroeder_reverb_spatial() {
                     sustain_level: 0.0,
                     release_sec: 0.05,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -703,6 +713,7 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         lfo: None,
         fm: None,
         filter_env: None,
+        timbre: None,
     };
 
     let flat_song = Song {
@@ -800,6 +811,7 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
         instrument: InstrumentConfig::Synth {
             waveform: Waveform::Triangle,
             adsr: Adsr::default(),
+            timbre: None,
             pitch_env: None,
             unison: None,
             lfo: None,
@@ -859,6 +871,7 @@ fn test_pattern_missing_graceful_fallback() {
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
                 adsr: Adsr::default(),
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -969,6 +982,7 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
                 adsr: Adsr::default(),
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -1039,6 +1053,7 @@ fn test_sidechain_ducking_attenuation() {
                 sustain_level: 0.9,
                 release_sec: 0.05,
             },
+            timbre: None,
             pitch_env: None,
             unison: None,
             lfo: None,
@@ -1080,6 +1095,7 @@ fn test_sidechain_ducking_attenuation() {
                 sustain_level: 0.0,
                 release_sec: 0.02,
             },
+            timbre: None,
             pitch_env: None,
             unison: None,
             lfo: None,
@@ -1158,6 +1174,7 @@ fn test_sidechain_ducking_attenuation() {
                         sustain_level: 0.0,
                         release_sec: 0.02,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1189,6 +1206,7 @@ fn test_sidechain_ducking_attenuation() {
                         sustain_level: 0.9,
                         release_sec: 0.05,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1237,6 +1255,7 @@ fn test_compressor_and_stereo_width_mid_side() {
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
                     adsr: Adsr::default(),
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1263,6 +1282,7 @@ fn test_compressor_and_stereo_width_mid_side() {
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
                     adsr: Adsr::default(),
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1384,6 +1404,7 @@ fn test_compile_stems_parity_and_loop_markers() {
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sine,
                     adsr: Adsr::default(),
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1410,6 +1431,7 @@ fn test_compile_stems_parity_and_loop_markers() {
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Triangle,
                     adsr: Adsr::default(),
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1478,6 +1500,7 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
             instrument: InstrumentConfig::Synth {
                 waveform: Waveform::Sine,
                 adsr: Adsr::default(),
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -1530,6 +1553,7 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
                 instrument: InstrumentConfig::Synth {
                     waveform: Waveform::Sawtooth,
                     adsr: Adsr::default(),
+                    timbre: None,
                     pitch_env: None,
                     unison: Some(UnisonConfig {
                         voices: 5,
@@ -1568,6 +1592,7 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
                         sustain_level: 0.2,
                         release_sec: 0.1,
                     },
+                    timbre: None,
                     pitch_env: None,
                     unison: None,
                     lfo: None,
@@ -1691,6 +1716,7 @@ fn test_bandpass_and_filter_sweep() {
                     sustain_level: 0.9,
                     release_sec: 0.05,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -1766,6 +1792,7 @@ fn test_per_note_filter_envelope_pluck() {
                     sustain_level: 0.8,
                     release_sec: 0.05,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -1870,6 +1897,7 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
                     sustain_level: 1.0,
                     release_sec: 0.02,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -1949,6 +1977,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         lfo: None,
         fm: None,
         filter_env: None,
+        timbre: None,
     };
     let flat_events: Vec<NoteEvent> = (0..12)
         .map(|i| NoteEvent {
@@ -2310,6 +2339,7 @@ fn test_bandlimited_oscillator_alias_suppression() {
                     sustain_level: 1.0,
                     release_sec: 0.005,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -2485,6 +2515,7 @@ fn test_velocity_and_keytrack_filter_modulation() {
                     sustain_level: 1.0,
                     release_sec: 0.02,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -2558,6 +2589,7 @@ fn test_quality_floor_determinism_bit_parity() {
                     sustain_level: 0.6,
                     release_sec: 0.12,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: Some(UnisonConfig {
                     voices: 5,
@@ -2638,6 +2670,7 @@ fn make_tone_song(
                     sustain_level: 1.0,
                     release_sec: 0.02,
                 },
+                timbre: None,
                 pitch_env: None,
                 unison: None,
                 lfo: None,
@@ -4707,4 +4740,241 @@ fn test_limiter_ceiling_and_master_target_lufs() {
             .any(|f| f.code == "MISSING_MASTER_DYNAMICS"),
         "Limiter should satisfy MISSING_MASTER_DYNAMICS"
     );
+}
+
+#[test]
+fn test_synth_timbre_pwm_sub_osc_noise_and_click() {
+    let base_song = make_tone_song(69, 1.0, vec![], vec![], vec![], vec![]);
+    let base_json = serde_json::to_value(&base_song).expect("serialize base song");
+    assert!(base_json["tracks"][0]["instrument"].get("timbre").is_none());
+
+    let mut sub_song = base_song.clone();
+    if let InstrumentConfig::Synth { timbre, .. } = &mut sub_song.tracks[0].instrument {
+        *timbre = Some(SynthTimbre {
+            sub_osc_mix: 0.8,
+            noise_mix: 0.0,
+            transient_click: 0.0,
+            pwm_duty: None,
+        });
+    }
+    let mut bright_noise_song = base_song.clone();
+    if let InstrumentConfig::Synth { timbre, .. } = &mut bright_noise_song.tracks[0].instrument {
+        *timbre = Some(SynthTimbre {
+            sub_osc_mix: 0.0,
+            noise_mix: 0.45,
+            transient_click: 0.8,
+            pwm_duty: None,
+        });
+    }
+    let mut pwm_song = base_song.clone();
+    pwm_song.tracks[0].instrument = InstrumentConfig::Synth {
+        waveform: Waveform::Square,
+        adsr: Adsr::default(),
+        pitch_env: None,
+        unison: None,
+        lfo: None,
+        fm: None,
+        filter_env: None,
+        timbre: Some(SynthTimbre {
+            sub_osc_mix: 0.0,
+            noise_mix: 0.0,
+            transient_click: 0.0,
+            pwm_duty: Some(0.22),
+        }),
+    };
+
+    let base_audio = compile_song(&base_song);
+    let sub_audio = compile_song(&sub_song);
+    let noise_audio = compile_song(&bright_noise_song);
+    let pwm_audio = compile_song(&pwm_song);
+    assert_eq!(pwm_audio.samples, compile_song(&pwm_song).samples);
+
+    let t_base = analyze_audio(&base_audio.samples, base_audio.sample_rate, 2, None);
+    let t_sub = analyze_audio(&sub_audio.samples, sub_audio.sample_rate, 2, None);
+    let t_noise = analyze_audio(&noise_audio.samples, noise_audio.sample_rate, 2, None);
+    assert!(t_sub.spectral_bands.sub_bass_ratio > t_base.spectral_bands.sub_bass_ratio);
+    assert!(t_noise.spectral_bands.high_ratio > t_base.spectral_bands.high_ratio);
+    assert!(
+        stereo_rms_in_seconds(&noise_audio.samples, 44100, 0.0, 0.008)
+            > stereo_rms_in_seconds(&base_audio.samples, 44100, 0.0, 0.008)
+    );
+    assert_ne!(pwm_audio.samples, base_audio.samples);
+}
+
+#[test]
+fn test_drum_kit_presets_choke_groups_and_prelint() {
+    let parsed: InstrumentConfig =
+        serde_json::from_str(r#"{"kit":"analog_808"}"#).expect("parse drum kit");
+    assert!(matches!(
+        parsed,
+        InstrumentConfig::DrumKit {
+            kit: DrumKitPreset::Analog808,
+            ..
+        }
+    ));
+
+    let make_drum_song = |kit: DrumKitPreset, events: Vec<NoteEvent>, voices| Song {
+        tempo: 120.0,
+        time_signature: (4, 4),
+        sample_rate: Some(44100),
+        master_fx: vec![FxConfig::SoftClip],
+        tracks: vec![Track {
+            id: "drums".to_string(),
+            instrument: InstrumentConfig::DrumKit { kit, voices },
+            fx: Vec::new(),
+            output: None,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+            sends: Vec::new(),
+            clips: Vec::new(),
+            events,
+        }],
+        ..Song::default()
+    };
+
+    // Unchoked open hat at beat 0.0 vs choked by closed hat at beat 0.5 (0.25s)
+    let open_only = make_drum_song(
+        DrumKitPreset::PunchyModern,
+        vec![NoteEvent {
+            start_beats: 0.0,
+            duration_beats: 0.25,
+            midi_note: 46,
+            velocity: 0.9,
+            ..Default::default()
+        }],
+        BTreeMap::new(),
+    );
+    let choked = make_drum_song(
+        DrumKitPreset::PunchyModern,
+        vec![
+            NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 0.25,
+                midi_note: 46,
+                velocity: 0.9,
+                ..Default::default()
+            },
+            NoteEvent {
+                start_beats: 0.5,
+                duration_beats: 0.125,
+                midi_note: 42,
+                velocity: 0.9,
+                ..Default::default()
+            },
+        ],
+        BTreeMap::new(),
+    );
+    let unchoked_audio = compile_song(&open_only);
+    let choked_audio = compile_song(&choked);
+    assert_eq!(choked_audio.samples, compile_song(&choked).samples);
+    let tail_unchoked = stereo_rms_in_seconds(&unchoked_audio.samples, 44100, 0.36, 0.58);
+    let tail_choked = stereo_rms_in_seconds(&choked_audio.samples, 44100, 0.36, 0.58);
+    assert!(
+        tail_choked < tail_unchoked * 0.25,
+        "Closed hat should choke open hat tail: choked={tail_choked}, unchoked={tail_unchoked}"
+    );
+
+    // Custom voice override + 808/LoFi presets render cleanly and pass prelint without BARE_SYNTH_TIMBRE
+    let mut custom_voices = BTreeMap::new();
+    custom_voices.insert(
+        36,
+        DrumVoice {
+            body_freq_hz: 48.0,
+            pitch_drop_semitones: 24.0,
+            body_decay_sec: 0.35,
+            click_amount: 0.4,
+            ..DrumVoice::default()
+        },
+    );
+    let lofi_song = make_drum_song(
+        DrumKitPreset::LofiDusty,
+        vec![
+            NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 0.25,
+                midi_note: 36,
+                velocity: 0.95,
+                ..Default::default()
+            },
+            NoteEvent {
+                start_beats: 1.0,
+                duration_beats: 0.25,
+                midi_note: 38,
+                velocity: 0.72,
+                ..Default::default()
+            },
+        ],
+        custom_voices,
+    );
+    let lofi_audio = compile_song(&lofi_song);
+    assert!(lofi_audio.samples.iter().any(|&s| s.abs() > 0.05));
+    let audit = analyze_manifest(&lofi_song);
+    assert!(!audit.findings.iter().any(|f| f.code == "BARE_SYNTH_TIMBRE"));
+    assert!(!audit.findings.iter().any(|f| f.code == "UNCARVED_LOW_END"));
+}
+
+#[test]
+fn test_recipes_catalog_and_mcp_tools() {
+    let all = list_recipes(None);
+    assert!(all.len() >= 12);
+    for recipe in &all {
+        match recipe.category {
+            RecipeCategory::DrumKit | RecipeCategory::SynthTimbre => {
+                let parsed: InstrumentConfig = serde_json::from_value(recipe.snippet_json.clone())
+                    .unwrap_or_else(|e| panic!("Invalid instrument recipe {}: {e}", recipe.id));
+                if recipe.category == RecipeCategory::DrumKit {
+                    assert!(matches!(parsed, InstrumentConfig::DrumKit { .. }));
+                } else {
+                    assert!(matches!(parsed, InstrumentConfig::Synth { .. }));
+                }
+            }
+            RecipeCategory::MixChain => {
+                if recipe.id.starts_with("bus_") {
+                    let _: Bus = serde_json::from_value(recipe.snippet_json.clone())
+                        .unwrap_or_else(|e| panic!("Invalid bus recipe {}: {e}", recipe.id));
+                } else {
+                    let _: Vec<FxConfig> = serde_json::from_value(recipe.snippet_json.clone())
+                        .unwrap_or_else(|e| panic!("Invalid fx recipe {}: {e}", recipe.id));
+                }
+            }
+            RecipeCategory::Mastering => {
+                let master_fx: Vec<FxConfig> =
+                    serde_json::from_value(recipe.snippet_json["master_fx"].clone())
+                        .unwrap_or_else(|e| panic!("Invalid master_fx {}: {e}", recipe.id));
+                assert!(!master_fx.is_empty());
+                assert!(recipe.snippet_json["master_target_lufs"].as_f64().is_some());
+            }
+        }
+    }
+    assert!(get_recipe("master_streaming_14").is_some());
+
+    let list_resp = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list"
+    }));
+    let names: Vec<&str> = list_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"auralis_list_recipes"));
+    assert!(names.contains(&"auralis_get_recipe"));
+
+    let get_resp = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "auralis_get_recipe",
+            "arguments": { "id": "synth_pwm_retro_bass" }
+        }
+    }));
+    let body_text = get_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("mcp text");
+    assert!(body_text.contains("synth_pwm_retro_bass"));
+    assert!(body_text.contains("pwm_duty"));
 }

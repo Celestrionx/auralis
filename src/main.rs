@@ -2,6 +2,7 @@ use auralis::graph::{compile_song, compile_song_with_stems, export_audio, read_w
 use auralis::mcp::run_stdio_mcp_server;
 use auralis::model::Song;
 use auralis::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
+use auralis::recipes::{get_recipe, list_recipes, parse_recipe_category};
 use auralis::telemetry::analyze_audio;
 use clap::{Parser, Subcommand};
 use std::fs;
@@ -51,6 +52,15 @@ enum Commands {
     Eval {
         /// Input WAV path
         path: PathBuf,
+    },
+    /// Inspect curated drum, synth, mix-bus, and mastering JSON recipes
+    Recipes {
+        /// Filter by category (drum_kit, synth_timbre, mix_chain, mastering)
+        #[arg(short, long)]
+        category: Option<String>,
+        /// Fetch full JSON snippet for a single recipe id
+        #[arg(short, long)]
+        id: Option<String>,
     },
     /// Run the Model Context Protocol (MCP) server over stdio
     Serve,
@@ -158,6 +168,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let loop_samples = read_wav_loop_points(&path);
             let telemetry = analyze_audio(&samples, spec.sample_rate, spec.channels, loop_samples);
             println!("{}", serde_json::to_string_pretty(&telemetry)?);
+        }
+        Commands::Recipes { category, id } => {
+            if let Some(recipe_id) = id {
+                let recipe = get_recipe(&recipe_id).ok_or_else(|| {
+                    std::io::Error::other(format!("Unknown recipe '{recipe_id}'"))
+                })?;
+                println!("{}", serde_json::to_string_pretty(&recipe)?);
+            } else {
+                let cat = match category {
+                    Some(ref raw) => {
+                        Some(parse_recipe_category(raw).map_err(std::io::Error::other)?)
+                    }
+                    None => None,
+                };
+                let items = list_recipes(cat);
+                println!("{}", serde_json::to_string_pretty(&items)?);
+            }
         }
         Commands::Serve => {
             run_stdio_mcp_server()?;

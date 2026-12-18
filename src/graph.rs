@@ -1,14 +1,15 @@
 use crate::model::{
-    AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, EqBand, EqBandKind,
-    FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig, NoteEvent, Send, SendTap, Song,
-    Track,
+    AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, DrumKitPreset,
+    DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, InstrumentConfig,
+    NoteEvent, Send, SendTap, Song, SynthTimbre, Track, Waveform,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
 };
 use crate::soundfont::render_soundfont_track;
 use crate::synth::{
-    DeterministicNoise, calculate_envelope, generate_bandlimited_sample, naive_triangle,
+    DeterministicNoise, bandlimited_pulse, calculate_envelope, drum_kit_default_voices,
+    generate_bandlimited_sample, naive_triangle, transient_click_sample,
 };
 use hound::{WavSpec, WavWriter};
 use rustfft::FftPlanner;
@@ -84,6 +85,15 @@ fn render_raw_track(
         InstrumentConfig::Sampler { zones } => {
             render_sampler_track(events, zones, sample_rate, sec_per_beat, total_samples)
         }
+        InstrumentConfig::DrumKit { kit, voices } => render_drum_kit_track(
+            *kit,
+            voices,
+            events,
+            sample_rate,
+            sec_per_beat,
+            total_samples,
+            t_idx as u32,
+        ),
         InstrumentConfig::Synth { .. } => render_synth_track(
             &track.instrument,
             events,
@@ -373,6 +383,7 @@ fn compile_song_internal(
         let release = match &track.instrument {
             InstrumentConfig::Synth { adsr, .. } => adsr.release_sec,
             InstrumentConfig::SoundFont { .. } => 0.5,
+            InstrumentConfig::DrumKit { .. } => 0.6,
             InstrumentConfig::Sample { .. } | InstrumentConfig::Sampler { .. } => 0.05,
         };
         for ev in events {
@@ -833,7 +844,7 @@ fn render_synth_track(
     total_samples: usize,
     track_seed: u32,
 ) -> (Vec<f32>, Vec<f32>) {
-    let (waveform, adsr, pitch_env, unison, lfo, fm, filter_env) = match instrument {
+    let (waveform, adsr, pitch_env, unison, lfo, fm, filter_env, timbre) = match instrument {
         InstrumentConfig::Synth {
             waveform,
             adsr,
@@ -842,6 +853,7 @@ fn render_synth_track(
             lfo,
             fm,
             filter_env,
+            timbre,
         } => (
             *waveform,
             adsr,
@@ -850,6 +862,7 @@ fn render_synth_track(
             lfo.as_ref(),
             fm.as_ref(),
             filter_env.as_ref(),
+            timbre.as_ref(),
         ),
         _ => return (vec![0.0; total_samples], vec![0.0; total_samples]),
     };
@@ -915,6 +928,7 @@ fn render_synth_track(
         for &midi in &notes {
             for (v_idx, &(detune_semi, pan_l, pan_r)) in voice_params.iter().enumerate() {
                 let mut phase_cycles = v_idx as f32 / voice_count as f32;
+                let mut sub_phase_cycles = phase_cycles;
                 let mut mod_phase = 0.0_f32;
                 let mut tri_state = naive_triangle(phase_cycles);
 
@@ -965,13 +979,37 @@ fn render_synth_track(
                     };
                     let instant_dt = dt_cycles + fm_derivative;
 
-                    let raw_sample = generate_bandlimited_sample(
-                        waveform,
-                        effective_cycles,
-                        instant_dt,
-                        &mut tri_state,
-                        &mut noise_gen,
-                    );
+                    let main_sample = if waveform == Waveform::Square
+                        && let Some(duty) = timbre.and_then(|tb: &SynthTimbre| tb.pwm_duty)
+                    {
+                        bandlimited_pulse(effective_cycles, instant_dt, duty)
+                    } else {
+                        generate_bandlimited_sample(
+                            waveform,
+                            effective_cycles,
+                            instant_dt,
+                            &mut tri_state,
+                            &mut noise_gen,
+                        )
+                    };
+                    let raw_sample = if let Some(tb) = timbre {
+                        let mut combined = main_sample;
+                        if tb.sub_osc_mix > 0.0 {
+                            combined +=
+                                tb.sub_osc_mix.clamp(0.0, 1.0) * (two_pi * sub_phase_cycles).sin();
+                            sub_phase_cycles = (sub_phase_cycles + 0.5 * dt_cycles).rem_euclid(1.0);
+                        }
+                        if tb.noise_mix > 0.0 {
+                            combined += tb.noise_mix.clamp(0.0, 1.0) * noise_gen.next_sample();
+                        }
+                        if tb.transient_click > 0.0 {
+                            combined += tb.transient_click.clamp(0.0, 1.0)
+                                * transient_click_sample(t, &mut noise_gen);
+                        }
+                        combined
+                    } else {
+                        main_sample
+                    };
                     phase_cycles = (phase_cycles + dt_cycles).rem_euclid(1.0);
                     if let Some(fm_cfg) = fm {
                         mod_phase =
@@ -1011,6 +1049,147 @@ fn render_synth_track(
         downsample_2x::<16>(&left_buf),
         downsample_2x::<16>(&right_buf),
     )
+}
+
+fn render_drum_kit_track(
+    kit: DrumKitPreset,
+    overrides: &std::collections::BTreeMap<u8, DrumVoice>,
+    events: &[NoteEvent],
+    sample_rate: u32,
+    sec_per_beat: f32,
+    total_samples: usize,
+    track_seed: u32,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut left_buf = vec![0.0_f32; total_samples];
+    let mut right_buf = vec![0.0_f32; total_samples];
+    if total_samples == 0 || events.is_empty() {
+        return (left_buf, right_buf);
+    }
+
+    let mut voices = drum_kit_default_voices(kit);
+    for (&midi, &voice) in overrides {
+        voices.insert(midi, voice);
+    }
+
+    struct Trigger<'a> {
+        start_sample: usize,
+        midi: u8,
+        velocity: f32,
+        voice: DrumVoice,
+        _ev: &'a NoteEvent,
+    }
+
+    let sr = sample_rate.max(1) as f32;
+    let mut triggers = Vec::new();
+    for ev in events {
+        let start_sample = ((ev.start_beats * sec_per_beat).max(0.0) * sr).round() as usize;
+        if start_sample >= total_samples {
+            continue;
+        }
+        for midi in ev.notes() {
+            let voice = voices.get(&midi).copied().unwrap_or_default();
+            triggers.push(Trigger {
+                start_sample,
+                midi,
+                velocity: ev.velocity.clamp(0.0, 2.0),
+                voice,
+                _ev: ev,
+            });
+        }
+    }
+    triggers.sort_by_key(|t| (t.start_sample, t.midi));
+
+    let choke_fade_samples = ((0.004 * sr).round() as usize).max(1);
+    for (idx, trig) in triggers.iter().enumerate() {
+        let v = trig.voice;
+        let max_decay = v.body_decay_sec.max(v.noise_decay_sec).clamp(0.02, 2.5);
+        let voice_len = ((max_decay * 2.5) * sr).ceil() as usize;
+        let mut end_sample = (trig.start_sample + voice_len).min(total_samples);
+
+        // Choke group attenuation: cut off when a strictly later event shares the same choke_group
+        let mut choke_at: Option<usize> = None;
+        if let Some(group) = v.choke_group {
+            for next in &triggers[(idx + 1)..] {
+                if next.start_sample > trig.start_sample && next.voice.choke_group == Some(group) {
+                    choke_at = Some(next.start_sample);
+                    end_sample = end_sample.min(next.start_sample + choke_fade_samples);
+                    break;
+                }
+            }
+        }
+
+        let len = end_sample.saturating_sub(trig.start_sample);
+        if len == 0 {
+            continue;
+        }
+
+        let mut noise = DeterministicNoise::new(
+            track_seed.wrapping_add((idx as u32 + 1) * 97 + trig.midi as u32),
+        );
+        let (b0, b1, b2, a1, a2) = rbj_biquad_coeffs(
+            sample_rate,
+            v.noise_cutoff_hz.clamp(80.0, sr * 0.45),
+            v.noise_q.clamp(0.3, 12.0),
+            FilterSweepMode::BandPass,
+        );
+        let mut nz1 = 0.0_f32;
+        let mut nz2 = 0.0_f32;
+        let mut phase = 0.0_f32;
+        let mut tri_state = naive_triangle(0.0);
+
+        let body_decay = v.body_decay_sec.max(0.005);
+        let noise_decay = v.noise_decay_sec.max(0.005);
+        let pitch_decay = v.pitch_decay_sec.max(0.002);
+        let drive = v.drive.clamp(0.5, 10.0);
+        let drive_norm = if drive > 1.0 {
+            drive.tanh().max(1e-4)
+        } else {
+            1.0
+        };
+        let gain_lin = 10.0_f32.powf(v.gain_db.clamp(-60.0, 24.0) / 20.0);
+        let theta = (v.pan.clamp(-1.0, 1.0) + 1.0) * (PI / 4.0);
+        let pan_l = theta.cos();
+        let pan_r = theta.sin();
+
+        for offset in 0..len {
+            let t = offset as f32 / sr;
+            let attack = (t / 0.0015).min(1.0);
+            let pitch_env = v.pitch_drop_semitones * (-t / pitch_decay * 3.0).exp();
+            let freq =
+                (v.body_freq_hz.max(20.0) * 2.0_f32.powf(pitch_env / 12.0)).clamp(15.0, sr * 0.45);
+            let dt = freq / sr;
+            let body =
+                generate_bandlimited_sample(v.body_waveform, phase, dt, &mut tri_state, &mut noise)
+                    * (-t / body_decay * 3.5).exp()
+                    * attack;
+            phase = (phase + dt).rem_euclid(1.0);
+
+            let raw_n = noise.next_sample();
+            let bp_n = b0 * raw_n + nz1;
+            nz1 = b1 * raw_n - a1 * bp_n + nz2;
+            nz2 = b2 * raw_n - a2 * bp_n;
+            let noise_part = v.noise_mix.clamp(0.0, 2.0) * bp_n * (-t / noise_decay * 3.5).exp();
+
+            let click = v.click_amount.clamp(0.0, 2.0) * transient_click_sample(t, &mut noise);
+            let mut sample = body + noise_part + click;
+            if drive > 1.0 {
+                sample = (sample * drive).tanh() / drive_norm;
+            }
+            let choke_gain = match choke_at {
+                Some(cs) if trig.start_sample + offset >= cs => {
+                    let rem = (trig.start_sample + offset - cs) as f32 / choke_fade_samples as f32;
+                    (1.0 - rem).clamp(0.0, 1.0)
+                }
+                _ => 1.0,
+            };
+            let out = sample * trig.velocity * gain_lin * choke_gain;
+            let dst = trig.start_sample + offset;
+            left_buf[dst] += out * pan_l;
+            right_buf[dst] += out * pan_r;
+        }
+    }
+
+    (left_buf, right_buf)
 }
 
 fn rbj_biquad_coeffs(

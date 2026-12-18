@@ -10,13 +10,14 @@
 </p>
 
 ## For AI Agents
-See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0024`).
+See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0025`).
 
 ## Capabilities (`v0.2.1`)
 - **Declarative Composition**: JSON/YAML `Song` manifests with reusable `Pattern` definitions, track `Clip` scheduling (`repeat`, `transpose_semitones`, `velocity_scale`), chords, portamento (`slide_to_midi`), and seamless `LoopPoints`.
 - **Pre-Render Intelligence & Skills**: Static `<1 ms` manifest linting (`auralis lint` / `auralis_lint_manifest`) catching flat velocities, bare oscillators, missing `Pattern`/`Clip` reuse, and low-end masking before synthesis, paired with archetype scaffolding (`init --archetype`) and 4 embedded composition/SFX skills.
-- **Four Sample & Synthesis Backends**:
-  - `Synth`: 2× oversampled PolyBLEP band-limited oscillators (saw/square/leaky-integrated triangle), exponential ADSR & pitch envelopes, velocity/keytrack-modulated per-note `FilterEnvelope`, unison detune with constant-power stereo spread, vibrato LFO, 2-op FM synthesis, and percussion/noise synthesis.
+- **Five Sample & Synthesis Backends**:
+  - `Synth`: 2× oversampled PolyBLEP band-limited oscillators (saw/square/PWM pulse/leaky-integrated triangle), exponential ADSR & pitch envelopes, velocity/keytrack-modulated per-note `FilterEnvelope`, unison detune with constant-power stereo spread, vibrato LFO, 2-op FM synthesis, optional `timbre` layering (`sub_osc_mix`, `noise_mix`, `transient_click`, `pwm_duty`), and percussion/noise synthesis.
+  - `DrumKit`: Native multi-layer drum synthesis (`punchy_modern`, `analog_808`, `lofi_dusty` GM presets + per-MIDI `DrumVoice` overrides) combining pitch-swept tonal body, bandpassed noise burst, transient click, drive, constant-power pan, and `choke_group` attenuation.
   - `SoundFont`: Cached SF2 rendering via `rustysynth` with block-based MIDI pitch bend and CC64 damper sustain.
   - `Sample`: Cached external WAV one-shot and pitched/glide playback (`InstrumentConfig::Sample { wav_path, root_midi }`) with Catmull-Rom cubic resampling and graceful missing-file fallback.
   - `Sampler`: Native multisample WAV zones (`InstrumentConfig::Sampler { zones }`) with inclusive key and velocity layers (velocity 0–1), deterministic per-group round-robin, per-zone root/tune/gain/constant-power pan, stacked matching layers, and glide/chord parity with `Sample`; missing zones warn and bypass silently.
@@ -24,7 +25,7 @@ See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural bound
 - **Deterministic Parallel DSP & FX**: Multi-threaded track rendering (`std::thread::scope`), parametric `Eq` (low-shelf/peak/high-shelf bands, up to 8), send/return `buses` for shared reverb/delay/parallel compression, generic IR `Convolve` engine (mono/stereo WAV, auto-resample, FFT partitioned cab/reverb impulse responses), resonant `LowPass` / `HighPass` / `BandPass` biquad filters, beat-synced `FilterSweep`, 2× oversampled `Saturate`/`SoftClip` waveshaping, `Compressor`, stereo-linked 4× lookahead true-peak `Limiter`, optional `master_target_lufs` loudness trim, track-keyed `Sidechain` ducking, `StereoWidth`, tempo-synced ping-pong `Delay`, Schroeder stereo `Reverb`, and `master_fx`.
 - **Game & DAW Export**: 32-bit/16-bit WAV with RIFF `smpl` loop chunks, OGG Vorbis with `LOOPSTART`/`LOOPLENGTH` tags (via `ffmpeg`), and equal-length `--stems` export.
 - **Closed-Loop Auditory Telemetry**: ITU-R BS.1770-4 `integrated_lufs` / `short_term_max_lufs` / `momentary_max_lufs` / `lra_lu`, 4× oversampled `true_peak_dbtp`, Peak/RMS dBFS, crest factor, stereo correlation, side-to-mid ratio, 32-window Hann FFT spectral energy ratios, time-sliced `sections`, and automated mix `diagnostics`.
-- **MCP Server**: Built-in stdio server exposing `auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, plus `prompts` and `resources` serving all 4 `skills/`.
+- **MCP Server & Recipe Packs**: Built-in stdio server exposing `auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, `auralis_list_recipes`, and `auralis_get_recipe`, plus `prompts` and `resources` serving all 4 `skills/`, and `auralis recipes` CLI for composable drum, synth, bus, and mastering JSON presets.
 
 ## Install
 
