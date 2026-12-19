@@ -5183,7 +5183,10 @@ fn test_stem_telemetry_catches_masked_clipping() {
         stem_audio.channels,
         stem_audio.loop_samples,
     );
-    assert!(stem_tel.is_clipping, "raw stem +6 dB sine must report clipping");
+    assert!(
+        stem_tel.is_clipping,
+        "raw stem +6 dB sine must report clipping"
+    );
     assert!(stem_tel.true_peak_dbtp > 0.0);
 
     // MCP stems=true path also writes stem and reports WARNING + Stem Telemetry
@@ -5204,9 +5207,7 @@ fn test_stem_telemetry_catches_masked_clipping() {
             }
         }
     }));
-    let text = resp["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or("");
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
     assert!(
         text.contains("WARNING: Clipping detected on stem(s): hot_lead"),
         "expected stem clipping warning in MCP output: {text}"
