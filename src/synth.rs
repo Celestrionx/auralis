@@ -1,4 +1,4 @@
-use crate::model::{Adsr, DrumKitPreset, DrumVoice, FmConfig, Waveform};
+use crate::model::{Adsr, DrumKitPreset, DrumVoice, FmConfig, MetalNetworkConfig, Waveform};
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
@@ -185,6 +185,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: 1.0,
                     pan: 0.0,
                     choke_group: None,
+                    metal: None,
                 },
             );
             // 37: Rim / Side Stick
@@ -205,6 +206,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -2.0,
                     pan: -0.1,
                     choke_group: None,
+                    metal: None,
                 },
             );
             // 38: Snare
@@ -225,6 +227,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: 0.0,
                     pan: 0.0,
                     choke_group: None,
+                    metal: None,
                 },
             );
             // 39: Clap
@@ -245,6 +248,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -1.0,
                     pan: -0.08,
                     choke_group: None,
+                    metal: None,
                 },
             );
             // 42: Closed Hi-Hat (choke group 1)
@@ -265,6 +269,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -3.5,
                     pan: 0.18,
                     choke_group: Some(1),
+                    metal: None,
                 },
             );
             // 46: Open Hi-Hat (choke group 1)
@@ -285,6 +290,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -3.0,
                     pan: 0.22,
                     choke_group: Some(1),
+                    metal: None,
                 },
             );
             // 41/45/48: Low/Mid/High Toms
@@ -306,6 +312,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                         gain_db: -1.0,
                         pan,
                         choke_group: None,
+                        metal: None,
                     },
                 );
             }
@@ -328,6 +335,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: 1.0,
                     pan: 0.0,
                     choke_group: None,
+                    metal: None,
                 },
             );
             map.insert(
@@ -347,6 +355,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -0.5,
                     pan: 0.0,
                     choke_group: None,
+                    metal: None,
                 },
             );
             map.insert(
@@ -366,6 +375,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -1.5,
                     pan: -0.06,
                     choke_group: None,
+                    metal: None,
                 },
             );
             map.insert(
@@ -385,6 +395,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -4.0,
                     pan: 0.16,
                     choke_group: Some(1),
+                    metal: None,
                 },
             );
             map.insert(
@@ -404,6 +415,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -3.5,
                     pan: 0.2,
                     choke_group: Some(1),
+                    metal: None,
                 },
             );
         }
@@ -425,6 +437,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: 0.5,
                     pan: 0.0,
                     choke_group: None,
+                    metal: None,
                 },
             );
             map.insert(
@@ -444,6 +457,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -0.5,
                     pan: 0.0,
                     choke_group: None,
+                    metal: None,
                 },
             );
             map.insert(
@@ -463,6 +477,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -1.5,
                     pan: -0.1,
                     choke_group: None,
+                    metal: None,
                 },
             );
             map.insert(
@@ -482,6 +497,7 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -4.5,
                     pan: 0.15,
                     choke_group: Some(1),
+                    metal: None,
                 },
             );
             map.insert(
@@ -501,6 +517,97 @@ pub fn drum_kit_default_voices(preset: DrumKitPreset) -> BTreeMap<u8, DrumVoice>
                     gain_db: -4.0,
                     pan: 0.2,
                     choke_group: Some(1),
+                    metal: None,
+                },
+            );
+        }
+        DrumKitPreset::FmMetal => {
+            map = drum_kit_default_voices(DrumKitPreset::PunchyModern);
+            if let Some(clap) = map.get_mut(&39) {
+                clap.noise_mix = 0.72;
+                clap.metal = Some(MetalNetworkConfig {
+                    mix: 0.55,
+                    base_freq_hz: 620.0,
+                    decay_sec: 0.16,
+                    mod_index: 1.8,
+                    inharmonicity: 1.15,
+                    burst_count: 4,
+                });
+            }
+            if let Some(chh) = map.get_mut(&42) {
+                chh.noise_mix = 0.35;
+                chh.metal = Some(MetalNetworkConfig {
+                    mix: 0.85,
+                    base_freq_hz: 360.0,
+                    decay_sec: 0.048,
+                    mod_index: 2.6,
+                    inharmonicity: 1.0,
+                    burst_count: 1,
+                });
+            }
+            if let Some(ohh) = map.get_mut(&46) {
+                ohh.noise_mix = 0.35;
+                ohh.metal = Some(MetalNetworkConfig {
+                    mix: 0.88,
+                    base_freq_hz: 345.0,
+                    decay_sec: 0.28,
+                    mod_index: 2.7,
+                    inharmonicity: 1.05,
+                    burst_count: 1,
+                });
+            }
+            map.insert(
+                49,
+                DrumVoice {
+                    body_waveform: Waveform::Triangle,
+                    body_freq_hz: 240.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.04,
+                    noise_mix: 0.45,
+                    noise_cutoff_hz: 5200.0,
+                    noise_q: 0.75,
+                    noise_decay_sec: 0.75,
+                    click_amount: 0.22,
+                    drive: 1.15,
+                    gain_db: -3.5,
+                    pan: -0.25,
+                    choke_group: None,
+                    metal: Some(MetalNetworkConfig {
+                        mix: 0.92,
+                        base_freq_hz: 310.0,
+                        decay_sec: 0.85,
+                        mod_index: 3.2,
+                        inharmonicity: 1.25,
+                        burst_count: 1,
+                    }),
+                },
+            );
+            map.insert(
+                51,
+                DrumVoice {
+                    body_waveform: Waveform::Sine,
+                    body_freq_hz: 410.0,
+                    pitch_drop_semitones: 0.0,
+                    pitch_decay_sec: 0.01,
+                    body_decay_sec: 0.09,
+                    noise_mix: 0.25,
+                    noise_cutoff_hz: 5800.0,
+                    noise_q: 1.0,
+                    noise_decay_sec: 0.45,
+                    click_amount: 0.35,
+                    drive: 1.1,
+                    gain_db: -4.0,
+                    pan: 0.28,
+                    choke_group: None,
+                    metal: Some(MetalNetworkConfig {
+                        mix: 0.82,
+                        base_freq_hz: 440.0,
+                        decay_sec: 0.55,
+                        mod_index: 2.1,
+                        inharmonicity: 0.85,
+                        burst_count: 1,
+                    }),
                 },
             );
         }

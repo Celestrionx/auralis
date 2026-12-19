@@ -11,7 +11,7 @@ A raw `Waveform::Sine` or `Square` with default `Adsr` and empty `fx` sounds lik
 - **Organic Keys / Bells / Plucks**: `fm: { mod_ratio: 2.0..3.5, mod_index: 1.2..4.5 }` + `filter_env: { start_cutoff_hz: 4500, end_cutoff_hz: 600, decay_sec: 0.25, q: 1.4 }`.
 - **Expressive Vibrato**: `lfo: { rate_hz: 4.5..6.0, depth_semitones: 0.12..0.25 }` on sustained leads/strings.
 - **PWM / Sub / Click Layering**: Add `timbre: { sub_osc_mix, noise_mix, transient_click, pwm_duty }` on `Synth` for sub-octave weight, air, or narrow-pulse analog bass.
-- **Native `DrumKit` Synthesis**: Prefer `{"kit": "punchy_modern" | "analog_808" | "lofi_dusty"}` with optional per-MIDI `voices` overrides and `choke_group` attenuation over bare sine kicks.
+- **Native `DrumKit` Synthesis**: Prefer `{"kit": "punchy_modern" | "analog_808" | "lofi_dusty" | "fm_metal"}` with optional per-MIDI `voices` overrides (`metal` FM modal hat/cymbal/multi-burst clap networks) and `choke_group` attenuation over bare sine kicks.
 
 ## 2. Acoustic, Sampler & IR Layering
 - **SoundFont 2 (`TimGM6mb.sf2`)**: Always query `auralis_inspect_soundfont` first rather than guessing `bank`/`preset` integers. Combine sustain (`sustain: true` on `NoteEvent`) with a shared reverb return bus.

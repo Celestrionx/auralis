@@ -10,14 +10,14 @@
 </p>
 
 ## For AI Agents
-See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0030`).
+See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0031`).
 
 ## Capabilities (`v0.3.0`)
 - **Declarative Composition**: JSON/YAML `Song` manifests with reusable `Pattern` definitions, track `Clip` scheduling (`repeat`, `transpose_semitones`, `velocity_scale`), chords, portamento (`slide_to_midi`), and seamless `LoopPoints`.
 - **Pre-Render Intelligence & Skills**: Static `<1 ms` manifest linting (`auralis lint` / `auralis_lint_manifest`) catching flat velocities, bare oscillators, missing `Pattern`/`Clip` reuse, and low-end masking before synthesis, paired with archetype scaffolding (`init --archetype`) and 4 embedded composition/SFX skills.
 - **Five Sample & Synthesis Backends**:
   - `Synth`: 2× oversampled PolyBLEP band-limited oscillators (saw/square/PWM pulse/leaky-integrated triangle), exponential ADSR & pitch envelopes, velocity/keytrack-modulated per-note `FilterEnvelope`, unison detune with constant-power stereo spread, vibrato LFO, 2-op FM synthesis, optional `timbre` layering (`sub_osc_mix`, `noise_mix`, `transient_click`, `pwm_duty`), and percussion/noise synthesis.
-  - `DrumKit`: Native multi-layer drum synthesis (`punchy_modern`, `analog_808`, `lofi_dusty` GM presets + per-MIDI `DrumVoice` overrides) combining pitch-swept tonal body, bandpassed noise burst, transient click, drive, constant-power pan, and `choke_group` attenuation.
+  - `DrumKit`: Native multi-layer drum synthesis (`punchy_modern`, `analog_808`, `lofi_dusty`, `fm_metal` GM presets + per-MIDI `DrumVoice` overrides) combining pitch-swept tonal body, bandpassed noise burst, transient click, 6-oscillator inharmonic FM metal cymbal/hat/multi-burst clap networks (`metal`), drive, constant-power pan, and `choke_group` attenuation.
   - `SoundFont`: Cached SF2 rendering via `rustysynth` with block-based MIDI pitch bend and CC64 damper sustain.
   - `Sample`: Cached external WAV one-shot and pitched/glide playback (`InstrumentConfig::Sample { wav_path, root_midi }`) with Catmull-Rom cubic resampling and graceful missing-file fallback.
   - `Sampler`: Native multisample WAV zones (`InstrumentConfig::Sampler { zones }`) with inclusive key and velocity layers (velocity 0–1), deterministic per-group round-robin, per-zone root/tune/gain/constant-power pan, stacked matching layers, and glide/chord parity with `Sample`; missing zones warn and bypass silently.

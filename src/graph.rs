@@ -1,8 +1,8 @@
 use crate::model::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, DrumKitPreset,
     DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxAutomationParam, FxConfig,
-    GlideMode, InstrumentConfig, MultibandBandConfig, NoteEvent, Send, SendTap, Song, SynthTimbre,
-    TailTrimConfig, Track, Waveform,
+    GlideMode, InstrumentConfig, MetalNetworkConfig, MultibandBandConfig, NoteEvent, Send, SendTap,
+    Song, SynthTimbre, TailTrimConfig, Track, Waveform,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
@@ -1241,7 +1241,11 @@ fn render_drum_kit_track(
     let choke_fade_samples = ((0.004 * sr).round() as usize).max(1);
     for (idx, trig) in triggers.iter().enumerate() {
         let v = trig.voice;
-        let max_decay = v.body_decay_sec.max(v.noise_decay_sec).clamp(0.02, 2.5);
+        let max_decay = v
+            .body_decay_sec
+            .max(v.noise_decay_sec)
+            .max(v.metal.map_or(0.0, |m| m.decay_sec))
+            .clamp(0.02, 2.5);
         let voice_len = ((max_decay * 2.5) * sr).ceil() as usize;
         let mut end_sample = (trig.start_sample + voice_len).min(total_samples);
 
@@ -1289,6 +1293,7 @@ fn render_drum_kit_track(
         let theta = (v.pan.clamp(-1.0, 1.0) + 1.0) * (PI / 4.0);
         let pan_l = theta.cos();
         let pan_r = theta.sin();
+        let mut metal_synth = v.metal.map(|cfg| FmMetalVoice::new(cfg, sample_rate));
 
         for offset in 0..len {
             let t = offset as f32 / sr;
@@ -1310,7 +1315,11 @@ fn render_drum_kit_track(
             let noise_part = v.noise_mix.clamp(0.0, 2.0) * bp_n * (-t / noise_decay * 3.5).exp();
 
             let click = v.click_amount.clamp(0.0, 2.0) * transient_click_sample(t, &mut noise);
-            let mut sample = body + noise_part + click;
+            let metal_part = match metal_synth.as_mut() {
+                Some(ms) => ms.next_sample(t, attack),
+                None => 0.0,
+            };
+            let mut sample = body + noise_part + click + metal_part;
             if drive > 1.0 {
                 sample = (sample * drive).tanh() / drive_norm;
             }
@@ -1329,6 +1338,85 @@ fn render_drum_kit_track(
     }
 
     (left_buf, right_buf)
+}
+
+struct FmMetalVoice {
+    cfg: MetalNetworkConfig,
+    sr: f32,
+    freqs: [f32; 6],
+    phases: [f32; 6],
+    hp_coeffs: (f32, f32, f32, f32, f32),
+    hp_z1: f32,
+    hp_z2: f32,
+}
+
+impl FmMetalVoice {
+    fn new(cfg: MetalNetworkConfig, sample_rate: u32) -> Self {
+        const METAL_RATIOS: [f32; 6] = [1.0, 1.483, 1.932, 2.546, 3.071, 4.184];
+        let sr = sample_rate.max(1) as f32;
+        let nyquist = sr * 0.45;
+        let base = cfg.base_freq_hz.clamp(60.0, 4000.0);
+        let inh = cfg.inharmonicity.clamp(0.2, 2.5);
+        let mut freqs = [0.0_f32; 6];
+        for (i, r) in METAL_RATIOS.iter().enumerate() {
+            let scaled_ratio = 1.0 + (*r - 1.0) * inh;
+            freqs[i] = (base * scaled_ratio).clamp(40.0, nyquist);
+        }
+        let hp_hz = (base * 4.5).clamp(600.0, nyquist);
+        let hp_coeffs = rbj_biquad_coeffs(sample_rate, hp_hz, 0.9, FilterSweepMode::HighPass);
+        Self {
+            cfg,
+            sr,
+            freqs,
+            phases: [0.0; 6],
+            hp_coeffs,
+            hp_z1: 0.0,
+            hp_z2: 0.0,
+        }
+    }
+
+    fn next_sample(&mut self, t: f32, attack: f32) -> f32 {
+        let mix = self.cfg.mix.clamp(0.0, 2.0);
+        if mix <= 0.0 {
+            return 0.0;
+        }
+        for i in 0..6 {
+            self.phases[i] = (self.phases[i] + self.freqs[i] / self.sr).rem_euclid(1.0);
+        }
+        let mod_idx = self.cfg.mod_index.clamp(0.0, 12.0);
+        let mut sum = 0.0_f32;
+        for pair in 0..3 {
+            let m = (2.0 * PI * self.phases[pair * 2]).sin();
+            let c = (2.0 * PI * self.phases[pair * 2 + 1] + mod_idx * m).sin();
+            sum += c;
+        }
+        let raw = sum * (1.0 / 3.0);
+        let (b0, b1, b2, a1, a2) = self.hp_coeffs;
+        let hp = b0 * raw + self.hp_z1;
+        self.hp_z1 = b1 * raw - a1 * hp + self.hp_z2;
+        self.hp_z2 = b2 * raw - a2 * hp;
+
+        let decay = self.cfg.decay_sec.max(0.005);
+        let bursts = self.cfg.burst_count.clamp(1, 8);
+        let env = if bursts == 1 {
+            (-t / decay * 3.5).exp() * attack
+        } else {
+            let gap = 0.011_f32;
+            let mut multi = 0.0_f32;
+            for b in 0..(bursts - 1) {
+                let dt = t - (b as f32) * gap;
+                if dt >= 0.0 {
+                    multi += (-dt / 0.006 * 3.5).exp();
+                }
+            }
+            let tail_t = t - ((bursts - 1) as f32) * gap;
+            if tail_t >= 0.0 {
+                multi += (-tail_t / decay * 3.5).exp();
+            }
+            multi.min(1.3) * attack
+        };
+        hp * mix * env
+    }
 }
 
 fn rbj_biquad_coeffs(

@@ -432,6 +432,60 @@ pub enum DrumKitPreset {
     #[serde(rename = "analog_808")]
     Analog808,
     LofiDusty,
+    FmMetal,
+}
+
+fn default_metal_mix() -> f32 {
+    0.75
+}
+
+fn default_metal_base_freq_hz() -> f32 {
+    340.0
+}
+
+fn default_metal_decay_sec() -> f32 {
+    0.18
+}
+
+fn default_metal_mod_index() -> f32 {
+    2.4
+}
+
+fn default_metal_inharmonicity() -> f32 {
+    1.0
+}
+
+fn default_metal_burst_count() -> u8 {
+    1
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct MetalNetworkConfig {
+    #[serde(default = "default_metal_mix")]
+    pub mix: f32,
+    #[serde(default = "default_metal_base_freq_hz")]
+    pub base_freq_hz: f32,
+    #[serde(default = "default_metal_decay_sec")]
+    pub decay_sec: f32,
+    #[serde(default = "default_metal_mod_index")]
+    pub mod_index: f32,
+    #[serde(default = "default_metal_inharmonicity")]
+    pub inharmonicity: f32,
+    #[serde(default = "default_metal_burst_count")]
+    pub burst_count: u8,
+}
+
+impl Default for MetalNetworkConfig {
+    fn default() -> Self {
+        Self {
+            mix: default_metal_mix(),
+            base_freq_hz: default_metal_base_freq_hz(),
+            decay_sec: default_metal_decay_sec(),
+            mod_index: default_metal_mod_index(),
+            inharmonicity: default_metal_inharmonicity(),
+            burst_count: default_metal_burst_count(),
+        }
+    }
 }
 
 fn default_drum_body_waveform() -> Waveform {
@@ -496,6 +550,8 @@ pub struct DrumVoice {
     pub pan: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choke_group: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metal: Option<MetalNetworkConfig>,
 }
 
 impl Default for DrumVoice {
@@ -515,6 +571,7 @@ impl Default for DrumVoice {
             gain_db: 0.0,
             pan: 0.0,
             choke_group: None,
+            metal: None,
         }
     }
 }

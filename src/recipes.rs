@@ -344,6 +344,15 @@ fn all_recipes() -> Vec<AudioRecipe> {
             }),
         },
         AudioRecipe {
+            id: "drum_fm_metal",
+            name: "FM Metal Cymbal & Multi-Burst Clap Kit",
+            category: RecipeCategory::DrumKit,
+            description: "Punchy kick/snare paired with 6-oscillator inharmonic FM hi-hats/crash/ride (MIDI 42/46/49/51) and 4-burst hand-clap (MIDI 39).",
+            snippet_json: json!({
+                "kit": "fm_metal"
+            }),
+        },
+        AudioRecipe {
             id: "synth_warm_supersaw",
             name: "Warm Analog Supersaw Pad/Lead",
             category: RecipeCategory::SynthTimbre,

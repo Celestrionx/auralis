@@ -6579,3 +6579,53 @@ fn test_multiband_compressor_ceiling_prelint_and_recipe() {
         tel.true_peak_dbtp
     );
 }
+
+#[test]
+fn test_fm_metal_percussion_cymbals_claps_choke_and_bit_parity() {
+    let kit_manifest = json!({
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "tracks": [{
+            "id": "drums",
+            "instrument": { "recipe": "drum_fm_metal" },
+            "events": [
+                { "start_beats": 0.0, "duration_beats": 0.5, "midi_note": 49, "velocity": 0.90 },
+                { "start_beats": 1.0, "duration_beats": 0.25, "midi_note": 39, "velocity": 0.88 },
+                { "start_beats": 2.0, "duration_beats": 0.5, "midi_note": 46, "velocity": 0.85 },
+                { "start_beats": 2.25, "duration_beats": 0.25, "midi_note": 42, "velocity": 0.85 },
+                { "start_beats": 3.0, "duration_beats": 0.5, "midi_note": 51, "velocity": 0.78 }
+            ]
+        }]
+    });
+    let song_a = parse_song_json(&kit_manifest.to_string()).unwrap();
+    let song_b = parse_song_json(&kit_manifest.to_string()).unwrap();
+    let audio_a = compile_song(&song_a);
+    let audio_b = compile_song(&song_b);
+    assert_eq!(audio_a.samples, audio_b.samples);
+
+    // Crash cymbal burst (0.0..0.5s) carries strong metallic high-band content
+    let crash_slice = &audio_a.samples[..44100];
+    let crash_tel = analyze_audio(crash_slice, 44100, 2, None);
+    assert!(
+        crash_tel.spectral_bands.high_ratio > 0.20,
+        "expected FM metal crash high_ratio > 0.20, got {}",
+        crash_tel.spectral_bands.high_ratio
+    );
+
+    // Choke test: open hat + closed hat should decay quickly well below 0.5s after closed strike
+    let post_choke_start = ((2.25 * 0.5 + 0.12) * 44100.0) as usize * 2;
+    let post_choke_end = post_choke_start + 4410;
+    let tail_peak = audio_a.samples[post_choke_start..post_choke_end]
+        .iter()
+        .copied()
+        .map(f32::abs)
+        .fold(0.0_f32, f32::max);
+    assert!(
+        tail_peak < 0.08,
+        "expected choked FM hi-hat tail < 0.08, got {tail_peak}"
+    );
+
+    // Serde parity: legacy PunchyModern omits metal field completely
+    let legacy_voice = serde_json::to_value(DrumVoice::default()).unwrap();
+    assert!(legacy_voice.get("metal").is_none());
+}
