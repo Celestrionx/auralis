@@ -511,5 +511,18 @@ fn all_recipes() -> Vec<AudioRecipe> {
                 ]
             }),
         },
+        AudioRecipe {
+            id: "master_sfx_oneshot",
+            name: "One-Shot Game SFX Polish (-20 dBFS RMS / -50 dB Tail Trim)",
+            category: RecipeCategory::Mastering,
+            description: "Trims silent tails below -50 dB with a 15ms cosine fade and normalizes one-shot SFX to -20 dBFS RMS with -1.0 dBTP limiting.",
+            snippet_json: json!({
+                "tail_trim": { "threshold_db": -50.0, "fade_out_ms": 15.0, "keep_ms": 10.0 },
+                "master_target_rms_db": -20.0,
+                "master_fx": [
+                    { "type": "limiter", "ceiling_dbtp": -1.0, "release_sec": 0.08, "lookahead_ms": 4.0, "gain_db": 0.0 }
+                ]
+            }),
+        },
     ]
 }

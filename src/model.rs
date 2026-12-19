@@ -67,6 +67,10 @@ pub struct Song {
     pub master_automation: Vec<AutomationLane>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_target_lufs: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_target_rms_db: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_trim: Option<TailTrimConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<Bus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -86,6 +90,8 @@ impl Default for Song {
             master_pan: 0.0,
             master_automation: Vec::new(),
             master_target_lufs: None,
+            master_target_rms_db: None,
+            tail_trim: None,
             buses: Vec::new(),
             patterns: BTreeMap::new(),
             tracks: Vec::new(),
@@ -98,6 +104,38 @@ pub struct LoopPoints {
     pub start_beat: f32,
     #[serde(default)]
     pub end_beat: Option<f32>,
+}
+
+fn default_tail_trim_threshold_db() -> f32 {
+    -50.0
+}
+
+fn default_tail_trim_fade_out_ms() -> f32 {
+    15.0
+}
+
+fn default_tail_trim_keep_ms() -> f32 {
+    10.0
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct TailTrimConfig {
+    #[serde(default = "default_tail_trim_threshold_db")]
+    pub threshold_db: f32,
+    #[serde(default = "default_tail_trim_fade_out_ms")]
+    pub fade_out_ms: f32,
+    #[serde(default = "default_tail_trim_keep_ms")]
+    pub keep_ms: f32,
+}
+
+impl Default for TailTrimConfig {
+    fn default() -> Self {
+        Self {
+            threshold_db: default_tail_trim_threshold_db(),
+            fade_out_ms: default_tail_trim_fade_out_ms(),
+            keep_ms: default_tail_trim_keep_ms(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

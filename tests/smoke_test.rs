@@ -8,7 +8,8 @@ use auralis::model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, Clip,
     DrumKitPreset, DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig,
     FxConfig, GlideMode, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern,
-    PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, Track, UnisonConfig, Waveform,
+    PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, TailTrimConfig, Track,
+    UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::recipes::{
@@ -32,6 +33,8 @@ fn test_manifest_roundtrip() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 140.0,
         time_signature: (3, 4),
@@ -94,6 +97,8 @@ fn test_soundfont_manifest_roundtrip_and_fallback() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -146,6 +151,8 @@ fn test_real_soundfont_synthesis() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 100.0,
         time_signature: (4, 4),
@@ -199,6 +206,8 @@ fn test_percussion_synthesis() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -301,6 +310,8 @@ fn test_stereo_panning_and_chords() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -397,6 +408,8 @@ fn test_seamless_loop_metadata_export_and_read() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -470,6 +483,8 @@ fn test_portamento_glide_and_phase_continuity() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -535,6 +550,8 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -597,6 +614,8 @@ fn test_tempo_delay_and_schroeder_reverb_spatial() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -724,6 +743,8 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 130.0,
         tracks: vec![Track {
@@ -755,6 +776,8 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 130.0,
         patterns,
@@ -846,6 +869,8 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         patterns,
         tracks: vec![track],
@@ -863,6 +888,8 @@ fn test_pattern_missing_graceful_fallback() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tracks: vec![Track {
             output: None,
@@ -969,6 +996,8 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1121,6 +1150,8 @@ fn test_sidechain_ducking_attenuation() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![dry_pad],
@@ -1131,6 +1162,8 @@ fn test_sidechain_ducking_attenuation() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![kick_track, pad_track],
@@ -1159,6 +1192,8 @@ fn test_sidechain_ducking_attenuation() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
@@ -1245,6 +1280,8 @@ fn test_compressor_and_stereo_width_mid_side() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
@@ -1390,6 +1427,8 @@ fn test_compile_stems_parity_and_loop_markers() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1487,6 +1526,8 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1543,6 +1584,8 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
@@ -1649,6 +1692,8 @@ fn test_soundfont_pitch_bend_and_cc64_sustain() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1702,6 +1747,8 @@ fn test_bandpass_and_filter_sweep() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1778,6 +1825,8 @@ fn test_per_note_filter_envelope_pluck() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1844,6 +1893,8 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1883,6 +1934,8 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1928,6 +1981,8 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -1996,6 +2051,8 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -2246,6 +2303,8 @@ fn test_portable_asset_resolution_and_missing_asset_lint() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
@@ -2324,6 +2383,8 @@ fn test_bandlimited_oscillator_alias_suppression() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 60.0,
         sample_rate: Some(44100),
@@ -2500,6 +2561,8 @@ fn test_velocity_and_keytrack_filter_modulation() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         sample_rate: Some(44100),
@@ -2573,6 +2636,8 @@ fn test_quality_floor_determinism_bit_parity() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 132.0,
         sample_rate: Some(44100),
@@ -2652,6 +2717,8 @@ fn make_tone_song(
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -3467,6 +3534,8 @@ fn sampler_song(zones: Vec<SampleZone>, events: Vec<NoteEvent>) -> Song {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -3566,6 +3635,8 @@ fn test_sampler_single_zone_matches_sample_and_serde_defaults() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -4947,7 +5018,12 @@ fn test_recipes_catalog_and_mcp_tools() {
                     serde_json::from_value(recipe.snippet_json["master_fx"].clone())
                         .unwrap_or_else(|e| panic!("Invalid master_fx {}: {e}", recipe.id));
                 assert!(!master_fx.is_empty());
-                assert!(recipe.snippet_json["master_target_lufs"].as_f64().is_some());
+                assert!(
+                    recipe.snippet_json["master_target_lufs"].as_f64().is_some()
+                        || recipe.snippet_json["master_target_rms_db"]
+                            .as_f64()
+                            .is_some()
+                );
             }
         }
     }
@@ -5123,6 +5199,8 @@ fn test_stem_telemetry_catches_masked_clipping() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: Some(-18.0),
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -5228,6 +5306,8 @@ fn test_tail_glide_mode_vs_onset_glide() {
         master_pan: 0.0,
         master_automation: Vec::new(),
         master_target_lufs: None,
+        master_target_rms_db: None,
+        tail_trim: None,
         buses: Vec::new(),
         tempo: 60.0, // 1 beat = 1.0 sec
         time_signature: (4, 4),
@@ -5591,4 +5671,157 @@ fn test_inline_recipe_mcp_and_validation_errors() {
             .unwrap_err()
             .contains("only supports")
     );
+}
+
+#[test]
+fn test_tail_trim_stem_parity_and_loop_guard() {
+    let mut base_sfx = build_archetype_song(Archetype::SfxImpact, None);
+    let untrimmed_a = compile_song(&base_sfx);
+    let untrimmed_b = compile_song(&base_sfx);
+    assert_eq!(untrimmed_a.samples, untrimmed_b.samples);
+
+    let raw_json = serde_json::to_value(&base_sfx).unwrap();
+    assert!(raw_json.get("tail_trim").is_none());
+    assert!(raw_json.get("master_target_rms_db").is_none());
+
+    base_sfx.master_fx.push(FxConfig::Reverb {
+        room_size: 0.45,
+        damping: 0.6,
+        mix: 0.25,
+    });
+    let with_reverb_untrimmed = compile_song(&base_sfx);
+
+    let mut trimmed_song = base_sfx.clone();
+    trimmed_song.tail_trim = Some(TailTrimConfig::default());
+    let (trimmed, stems) = compile_song_with_stems(&trimmed_song);
+
+    assert!(
+        trimmed.samples.len() < with_reverb_untrimmed.samples.len(),
+        "expected trimmed SFX ({}) < untrimmed ({})",
+        trimmed.samples.len(),
+        with_reverb_untrimmed.samples.len()
+    );
+    let last_l = trimmed.samples[trimmed.samples.len() - 2].abs();
+    let last_r = trimmed.samples[trimmed.samples.len() - 1].abs();
+    assert!(
+        last_l < 1e-4 && last_r < 1e-4,
+        "expected smooth zeroed tail, got L={last_l}, R={last_r}"
+    );
+    assert!(!stems.is_empty());
+    for (id, stem) in &stems {
+        assert_eq!(
+            stem.samples.len(),
+            trimmed.samples.len(),
+            "stem '{id}' length must stay equal to trimmed master"
+        );
+    }
+
+    let mut looped_song = trimmed_song;
+    looped_song.loop_points = Some(LoopPoints {
+        start_beat: 0.0,
+        end_beat: Some(2.0),
+    });
+    let looped = compile_song(&looped_song);
+    let (_, loop_end) = looped.loop_samples.expect("loop_samples present");
+    assert!(
+        looped.samples.len() >= (loop_end as usize) * 2,
+        "tail trim must never truncate before loop_end ({loop_end} frames)"
+    );
+}
+
+#[test]
+fn test_master_target_rms_db_and_sfx_recipe_via_mcp() {
+    let quiet_manifest = json!({
+        "master_recipe": "master_sfx_oneshot",
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "tracks": [{
+            "id": "arrow",
+            "gain_db": -12.0,
+            "instrument": { "recipe": "synth_fm_glass_bell" },
+            "events": [
+                { "start_beats": 0.0, "duration_beats": 0.25, "midi_note": 76, "velocity": 0.72 }
+            ]
+        }]
+    });
+    let loud_manifest = json!({
+        "master_recipe": "master_sfx_oneshot",
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "tracks": [{
+            "id": "hit",
+            "gain_db": 4.0,
+            "instrument": { "recipe": "drum_punchy_modern" },
+            "events": [
+                { "start_beats": 0.0, "duration_beats": 0.25, "midi_note": 38, "velocity": 0.95 }
+            ]
+        }]
+    });
+
+    let arrow_song = parse_song_json(&quiet_manifest.to_string()).unwrap();
+    let hit_song = parse_song_json(&loud_manifest.to_string()).unwrap();
+    let arrow_audio = compile_song(&arrow_song);
+    let hit_audio = compile_song(&hit_song);
+
+    let arrow_tel = analyze_audio(&arrow_audio.samples, arrow_audio.sample_rate, 2, None);
+    let hit_tel = analyze_audio(&hit_audio.samples, hit_audio.sample_rate, 2, None);
+
+    assert!(
+        (arrow_tel.rms_dbfs - (-20.0)).abs() <= 1.5,
+        "expected arrow RMS near -20 dBFS, got {}",
+        arrow_tel.rms_dbfs
+    );
+    assert!(
+        (hit_tel.rms_dbfs - (-20.0)).abs() <= 1.5,
+        "expected hit RMS near -20 dBFS, got {}",
+        hit_tel.rms_dbfs
+    );
+    assert!(
+        arrow_tel.true_peak_dbtp <= -0.9 && hit_tel.true_peak_dbtp <= -0.9,
+        "expected <= -0.9 dBTP protection, got arrow={}, hit={}",
+        arrow_tel.true_peak_dbtp,
+        hit_tel.true_peak_dbtp
+    );
+
+    let raw_sfx = json!({
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "tracks": [{
+            "id": "plink",
+            "instrument": { "recipe": "synth_fm_glass_bell" },
+            "events": [
+                { "start_beats": 0.0, "duration_beats": 0.25, "midi_note": 72, "velocity": 0.80 }
+            ]
+        }]
+    })
+    .to_string();
+    let out_wav = std::env::temp_dir().join("auralis_sfx_trim_rms_mcp_test.wav");
+    let _ = std::fs::remove_file(&out_wav);
+    let resp = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 103,
+        "method": "tools/call",
+        "params": {
+            "name": "auralis_compile_audio",
+            "arguments": {
+                "manifest_json": raw_sfx,
+                "output_wav_path": out_wav.to_string_lossy(),
+                "trim_tail": true,
+                "target_rms_db": -18.0
+            }
+        }
+    }));
+    assert_ne!(resp["result"]["isError"], json!(true), "{resp}");
+    let out_text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
+    let tel_json = out_text
+        .split_once("\nTelemetry:\n")
+        .expect("telemetry section")
+        .1;
+    let out_val: Value = serde_json::from_str(tel_json).unwrap();
+    let mcp_rms = out_val["rms_dbfs"].as_f64().unwrap() as f32;
+    assert!(
+        (mcp_rms - (-18.0)).abs() <= 1.5,
+        "expected MCP target_rms_db near -18 dBFS, got {mcp_rms}"
+    );
+    let _ = std::fs::remove_file(&out_wav);
 }

@@ -2,6 +2,7 @@ use crate::graph::{
     compile_song, compile_song_with_stems, export_audio, read_wav_loop_points, read_wav_samples,
     stem_output_path,
 };
+use crate::model::TailTrimConfig;
 use crate::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
 use crate::recipes::{get_recipe, list_recipes, parse_recipe_category, parse_song_json};
 use crate::soundfont::get_or_load_soundfont;
@@ -245,7 +246,9 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                             "properties": {
                                 "manifest_json": { "type": "string" },
                                 "output_wav_path": { "type": "string" },
-                                "stems": { "type": "boolean" }
+                                "stems": { "type": "boolean" },
+                                "trim_tail": { "type": "boolean" },
+                                "target_rms_db": { "type": "number" }
                             },
                             "required": ["manifest_json", "output_wav_path"]
                         }
@@ -346,9 +349,23 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                         .get("stems")
                         .and_then(|b| b.as_bool())
                         .unwrap_or(false);
+                    let trim_tail = arguments
+                        .get("trim_tail")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
+                    let target_rms_db = arguments
+                        .get("target_rms_db")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32);
 
                     match parse_song_json(manifest_str) {
-                        Ok(song) => {
+                        Ok(mut song) => {
+                            if trim_tail {
+                                song.tail_trim.get_or_insert_with(TailTrimConfig::default);
+                            }
+                            if let Some(rms_db) = target_rms_db {
+                                song.master_target_rms_db = Some(rms_db);
+                            }
                             let pre_audit = analyze_manifest(&song);
                             let (rendered, stem_buffers) = if export_stems {
                                 compile_song_with_stems(&song)

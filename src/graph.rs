@@ -1,7 +1,7 @@
 use crate::model::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, DrumKitPreset,
     DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, GlideMode,
-    InstrumentConfig, NoteEvent, Send, SendTap, Song, SynthTimbre, Track, Waveform,
+    InstrumentConfig, NoteEvent, Send, SendTap, Song, SynthTimbre, TailTrimConfig, Track, Waveform,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
@@ -685,7 +685,7 @@ fn compile_song_internal(
     }
 
     // Stems are per-track channel-strip outputs before routing, sends, and bus FX.
-    let stems = if include_stems {
+    let mut stems = if include_stems {
         song.tracks
             .iter()
             .zip(track_buffers.iter())
@@ -789,10 +789,30 @@ fn compile_song_internal(
         sample_rate,
         sec_per_beat,
     );
+    if let Some(trim_cfg) = song.tail_trim {
+        let fade_frames = trim_silence_tail(
+            &mut master_left,
+            &mut master_right,
+            trim_cfg,
+            sample_rate,
+            loop_samples,
+        );
+        let trimmed_frames = master_left.len();
+        for (_, stem_audio) in &mut stems {
+            stem_audio.samples.truncate(trimmed_frames * 2);
+            apply_tail_fade_interleaved(&mut stem_audio.samples, fade_frames);
+        }
+    }
     apply_master_target_lufs(
         &mut master_left,
         &mut master_right,
         song.master_target_lufs,
+        sample_rate,
+    );
+    apply_master_target_rms_db(
+        &mut master_left,
+        &mut master_right,
+        song.master_target_rms_db,
         sample_rate,
     );
 
@@ -2139,6 +2159,102 @@ fn apply_stereo_fx(
     }
 }
 
+fn trim_silence_tail(
+    left: &mut Vec<f32>,
+    right: &mut Vec<f32>,
+    cfg: TailTrimConfig,
+    sample_rate: u32,
+    loop_samples: Option<(u32, u32)>,
+) -> usize {
+    let n = left.len().min(right.len());
+    if n == 0 {
+        return 0;
+    }
+    let thresh_db = if cfg.threshold_db.is_finite() {
+        cfg.threshold_db.clamp(-96.0, -6.0)
+    } else {
+        -50.0
+    };
+    let threshold = 10.0_f32.powf(thresh_db / 20.0);
+    let Some(last_active) = (0..n)
+        .rev()
+        .find(|&i| left[i].abs().max(right[i].abs()) >= threshold)
+    else {
+        return 0;
+    };
+
+    let keep_ms = if cfg.keep_ms.is_finite() {
+        cfg.keep_ms.clamp(0.0, 2000.0)
+    } else {
+        10.0
+    };
+    let fade_ms = if cfg.fade_out_ms.is_finite() {
+        cfg.fade_out_ms.clamp(0.0, 2000.0)
+    } else {
+        15.0
+    };
+    let keep_samples = (keep_ms * 0.001 * sample_rate as f32).round() as usize;
+    let fade_samples = (fade_ms * 0.001 * sample_rate as f32).round() as usize;
+
+    let loop_end = loop_samples
+        .map(|(_, end)| (end as usize).min(n))
+        .unwrap_or(0);
+    let target_len = (last_active + 1 + keep_samples + fade_samples)
+        .min(n)
+        .max(loop_end);
+    if target_len >= n {
+        return 0;
+    }
+
+    left.truncate(target_len);
+    right.truncate(target_len);
+
+    let fade_len = fade_samples.min(target_len.saturating_sub(loop_end));
+    if fade_len > 0 {
+        let start = target_len - fade_len;
+        for k in 0..fade_len {
+            let t = (k + 1) as f32 / fade_len as f32;
+            let gain = 0.5 * (1.0 + (PI * t).cos());
+            left[start + k] *= gain;
+            right[start + k] *= gain;
+        }
+    }
+    fade_len
+}
+
+fn apply_tail_fade_interleaved(samples: &mut [f32], fade_frames: usize) {
+    let frames = samples.len() / 2;
+    let fade_len = fade_frames.min(frames);
+    if fade_len == 0 {
+        return;
+    }
+    let start_frame = frames - fade_len;
+    for k in 0..fade_len {
+        let t = (k + 1) as f32 / fade_len as f32;
+        let gain = 0.5 * (1.0 + (PI * t).cos());
+        let idx = (start_frame + k) * 2;
+        samples[idx] *= gain;
+        samples[idx + 1] *= gain;
+    }
+}
+
+fn apply_loudness_trim(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    target_db: f32,
+    measured_db: f32,
+    target_bounds: (f32, f32),
+    quiet_floor_db: f32,
+) {
+    if measured_db <= quiet_floor_db {
+        return;
+    }
+    let clamped_target = target_db.clamp(target_bounds.0, target_bounds.1);
+    let trim_db = (clamped_target - measured_db).clamp(-24.0, 24.0);
+    apply_lookahead_limiter(left, right, sample_rate, -1.0, 0.1, 5.0, trim_db);
+}
+
 fn apply_master_target_lufs(
     left: &mut [f32],
     right: &mut [f32],
@@ -2152,13 +2268,55 @@ fn apply_master_target_lufs(
         eprintln!("Warning: ignoring non-finite master_target_lufs ({target})");
         return;
     }
-    let clamped_target = target.clamp(-36.0, -4.0);
     let current_lufs = crate::telemetry::measure_integrated_lufs_lr(left, right, sample_rate);
-    if current_lufs <= -70.0 {
+    apply_loudness_trim(
+        left,
+        right,
+        sample_rate,
+        target,
+        current_lufs,
+        (-36.0, -4.0),
+        -70.0,
+    );
+}
+
+fn apply_master_target_rms_db(
+    left: &mut [f32],
+    right: &mut [f32],
+    target_rms_db: Option<f32>,
+    sample_rate: u32,
+) {
+    let Some(target) = target_rms_db else {
+        return;
+    };
+    if !target.is_finite() {
+        eprintln!("Warning: ignoring non-finite master_target_rms_db ({target})");
         return;
     }
-    let trim_db = (clamped_target - current_lufs).clamp(-24.0, 24.0);
-    apply_lookahead_limiter(left, right, sample_rate, -1.0, 0.1, 5.0, trim_db);
+    let n = left.len().min(right.len());
+    if n == 0 {
+        return;
+    }
+    let sum_sq: f64 = left[..n]
+        .iter()
+        .chain(right[..n].iter())
+        .map(|&s| (s as f64) * (s as f64))
+        .sum();
+    let rms = (sum_sq / (n * 2) as f64).sqrt();
+    let current_rms_db = if rms > 1e-10 {
+        (20.0 * rms.log10()) as f32
+    } else {
+        -96.0
+    };
+    apply_loudness_trim(
+        left,
+        right,
+        sample_rate,
+        target,
+        current_rms_db,
+        (-48.0, -3.0),
+        -80.0,
+    );
 }
 
 fn apply_lookahead_limiter(

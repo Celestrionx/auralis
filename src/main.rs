@@ -3,6 +3,7 @@ use auralis::graph::{
     read_wav_loop_points, read_wav_samples, stem_output_path,
 };
 use auralis::mcp::run_stdio_mcp_server;
+use auralis::model::TailTrimConfig;
 use auralis::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::recipes::{get_recipe, list_recipes, parse_recipe_category, parse_song_json};
 use auralis::telemetry::{StemTelemetry, analyze_audio, summarize_stem_telemetry};
@@ -52,6 +53,12 @@ enum Commands {
         /// Also export individual equal-length per-track stems alongside output
         #[arg(long)]
         stems: bool,
+        /// Trim trailing silence below -50 dB with a smooth fade-out (ideal for one-shot SFX)
+        #[arg(long)]
+        trim_tail: bool,
+        /// Normalize post-trim output RMS level in dBFS (true-peak limited to -1.0 dBTP)
+        #[arg(long)]
+        target_rms_db: Option<f32>,
     },
     /// Evaluate an existing WAV file and output auditory telemetry
     Eval {
@@ -109,10 +116,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             output,
             format,
             stems,
+            trim_tail,
+            target_rms_db,
         } => {
             let wav_format = parse_wav_format(&format).map_err(std::io::Error::other)?;
             let content = fs::read_to_string(&manifest)?;
-            let song = parse_song_json(&content).map_err(std::io::Error::other)?;
+            let mut song = parse_song_json(&content).map_err(std::io::Error::other)?;
+            if trim_tail {
+                song.tail_trim.get_or_insert_with(TailTrimConfig::default);
+            }
+            if let Some(rms_db) = target_rms_db {
+                song.master_target_rms_db = Some(rms_db);
+            }
             let pre_audit = analyze_manifest(&song);
             let (rendered, stem_buffers) = if stems {
                 compile_song_with_stems(&song)
