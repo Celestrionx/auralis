@@ -524,5 +524,25 @@ fn all_recipes() -> Vec<AudioRecipe> {
                 ]
             }),
         },
+        AudioRecipe {
+            id: "master_multiband_tight",
+            name: "3-Band Mastering Compressor + Limiter (-11 LUFS / -1.0 dBTP)",
+            category: RecipeCategory::Mastering,
+            description: "Phase-aligned LR4 3-band mastering dynamics tightening sub weight (180Hz) and high sheen (2.5kHz) ahead of a -1.0 dBTP limiter.",
+            snippet_json: json!({
+                "master_target_lufs": -11.0,
+                "master_fx": [
+                    {
+                        "type": "multiband_compressor",
+                        "low_crossover_hz": 180.0,
+                        "high_crossover_hz": 2500.0,
+                        "low": { "threshold_db": -16.0, "ratio": 3.0, "attack_sec": 0.02, "release_sec": 0.16, "makeup_db": 0.5 },
+                        "mid": { "threshold_db": -18.0, "ratio": 2.2, "attack_sec": 0.015, "release_sec": 0.14, "makeup_db": 0.5 },
+                        "high": { "threshold_db": -20.0, "ratio": 2.8, "attack_sec": 0.008, "release_sec": 0.10, "makeup_db": 0.5 },
+                        "ceiling_dbtp": -1.0
+                    }
+                ]
+            }),
+        },
     ]
 }

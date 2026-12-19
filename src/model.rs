@@ -805,6 +805,71 @@ pub enum FxConfig {
         #[serde(default)]
         gain_db: f32,
     },
+    #[serde(rename = "multiband_compressor")]
+    MultibandCompressor {
+        #[serde(default = "default_mb_low_hz")]
+        low_crossover_hz: f32,
+        #[serde(default = "default_mb_high_hz")]
+        high_crossover_hz: f32,
+        #[serde(default)]
+        low: MultibandBandConfig,
+        #[serde(default)]
+        mid: MultibandBandConfig,
+        #[serde(default)]
+        high: MultibandBandConfig,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ceiling_dbtp: Option<f32>,
+    },
+}
+
+fn default_mb_low_hz() -> f32 {
+    180.0
+}
+
+fn default_mb_high_hz() -> f32 {
+    2500.0
+}
+
+fn default_mb_threshold_db() -> f32 {
+    -18.0
+}
+
+fn default_mb_ratio() -> f32 {
+    2.5
+}
+
+fn default_mb_attack_sec() -> f32 {
+    0.015
+}
+
+fn default_mb_release_sec() -> f32 {
+    0.14
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct MultibandBandConfig {
+    #[serde(default = "default_mb_threshold_db")]
+    pub threshold_db: f32,
+    #[serde(default = "default_mb_ratio")]
+    pub ratio: f32,
+    #[serde(default = "default_mb_attack_sec")]
+    pub attack_sec: f32,
+    #[serde(default = "default_mb_release_sec")]
+    pub release_sec: f32,
+    #[serde(default)]
+    pub makeup_db: f32,
+}
+
+impl Default for MultibandBandConfig {
+    fn default() -> Self {
+        Self {
+            threshold_db: default_mb_threshold_db(),
+            ratio: default_mb_ratio(),
+            attack_sec: default_mb_attack_sec(),
+            release_sec: default_mb_release_sec(),
+            makeup_db: 0.0,
+        }
+    }
 }
 
 impl FxConfig {
@@ -833,7 +898,8 @@ impl FxConfig {
             | FxConfig::SoftClip
             | FxConfig::Compressor { .. }
             | FxConfig::FilterSweep { .. }
-            | FxConfig::Limiter { .. } => false,
+            | FxConfig::Limiter { .. }
+            | FxConfig::MultibandCompressor { .. } => false,
         }
     }
 }

@@ -1,8 +1,8 @@
 use crate::model::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, DrumKitPreset,
     DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxAutomationParam, FxConfig,
-    GlideMode, InstrumentConfig, NoteEvent, Send, SendTap, Song, SynthTimbre, TailTrimConfig,
-    Track, Waveform,
+    GlideMode, InstrumentConfig, MultibandBandConfig, NoteEvent, Send, SendTap, Song, SynthTimbre,
+    TailTrimConfig, Track, Waveform,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
@@ -2635,7 +2635,166 @@ fn apply_stereo_fx(
                     *gain_db,
                 );
             }
+            FxConfig::MultibandCompressor {
+                low_crossover_hz,
+                high_crossover_hz,
+                low,
+                mid,
+                high,
+                ceiling_dbtp,
+            } => {
+                apply_multiband_compressor(
+                    left,
+                    right,
+                    sample_rate,
+                    sec_per_beat,
+                    MultibandParams {
+                        low_crossover_hz: *low_crossover_hz,
+                        high_crossover_hz: *high_crossover_hz,
+                        low: *low,
+                        mid: *mid,
+                        high: *high,
+                        ceiling_dbtp: *ceiling_dbtp,
+                    },
+                );
+            }
         }
+    }
+}
+
+struct MultibandParams {
+    low_crossover_hz: f32,
+    high_crossover_hz: f32,
+    low: MultibandBandConfig,
+    mid: MultibandBandConfig,
+    high: MultibandBandConfig,
+    ceiling_dbtp: Option<f32>,
+}
+
+type StereoPair = (Vec<f32>, Vec<f32>);
+
+fn apply_lr4_split(
+    left: &[f32],
+    right: &[f32],
+    sample_rate: u32,
+    cutoff_hz: f32,
+) -> (StereoPair, StereoPair) {
+    let q_bw = std::f32::consts::FRAC_1_SQRT_2;
+    let mut lp_l = left.to_vec();
+    let mut lp_r = right.to_vec();
+    let mut hp_l = left.to_vec();
+    let mut hp_r = right.to_vec();
+    for _ in 0..2 {
+        apply_biquad_filter(
+            &mut lp_l,
+            &mut lp_r,
+            sample_rate,
+            cutoff_hz,
+            q_bw,
+            FilterSweepMode::LowPass,
+        );
+        apply_biquad_filter(
+            &mut hp_l,
+            &mut hp_r,
+            sample_rate,
+            cutoff_hz,
+            q_bw,
+            FilterSweepMode::HighPass,
+        );
+    }
+    ((lp_l, lp_r), (hp_l, hp_r))
+}
+
+fn apply_allpass_2nd(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    cutoff_hz: f32,
+    q: f32,
+) {
+    let nyquist_guard = (sample_rate as f32 * 0.45).max(100.0);
+    let freq = cutoff_hz.clamp(20.0, nyquist_guard);
+    let w0 = 2.0 * PI * freq / sample_rate.max(1) as f32;
+    let cos_w0 = w0.cos();
+    let alpha = w0.sin() / (2.0 * q.clamp(0.1, 20.0));
+    let a0 = 1.0 + alpha;
+    let b0 = (1.0 - alpha) / a0;
+    let b1 = (-2.0 * cos_w0) / a0;
+    let b2 = 1.0;
+    let a1 = b1;
+    let a2 = b0;
+    apply_biquad_channel(left, b0, b1, b2, a1, a2);
+    apply_biquad_channel(right, b0, b1, b2, a1, a2);
+}
+
+fn apply_multiband_compressor(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    sec_per_beat: f32,
+    params: MultibandParams,
+) {
+    let n = left.len().min(right.len());
+    if n == 0 {
+        return;
+    }
+    let nyquist = (sample_rate.max(1) as f32 * 0.45).max(200.0);
+    let low_hz = if params.low_crossover_hz.is_finite() {
+        params.low_crossover_hz.clamp(40.0, nyquist * 0.65)
+    } else {
+        180.0
+    };
+    let min_high = (low_hz * 1.25).min(nyquist * 0.9);
+    let high_hz = if params.high_crossover_hz.is_finite() {
+        params.high_crossover_hz.clamp(min_high, nyquist * 0.95)
+    } else {
+        2500.0_f32.max(min_high)
+    };
+
+    let ((mut low_l, mut low_r), (rem_l, rem_r)) =
+        apply_lr4_split(&left[..n], &right[..n], sample_rate, low_hz);
+    apply_allpass_2nd(
+        &mut low_l,
+        &mut low_r,
+        sample_rate,
+        high_hz,
+        std::f32::consts::FRAC_1_SQRT_2,
+    );
+    let ((mut mid_l, mut mid_r), (mut high_l, mut high_r)) =
+        apply_lr4_split(&rem_l, &rem_r, sample_rate, high_hz);
+
+    for ((bl, br), cfg) in [
+        ((&mut low_l, &mut low_r), params.low),
+        ((&mut mid_l, &mut mid_r), params.mid),
+        ((&mut high_l, &mut high_r), params.high),
+    ] {
+        let ratio = cfg.ratio.clamp(1.0, 20.0);
+        if ratio > 1.0 || cfg.makeup_db != 0.0 {
+            apply_envelope_dynamics(
+                bl,
+                br,
+                None,
+                sample_rate,
+                DynamicsParams {
+                    threshold_db: cfg.threshold_db.clamp(-60.0, 0.0),
+                    slope: 1.0 - 1.0 / ratio,
+                    slope_lane: None,
+                    sec_per_beat,
+                    attack_sec: cfg.attack_sec,
+                    release_sec: cfg.release_sec,
+                    makeup_db: cfg.makeup_db.clamp(-24.0, 24.0),
+                },
+            );
+        }
+    }
+
+    for i in 0..n {
+        left[i] = low_l[i] + mid_l[i] + high_l[i];
+        right[i] = low_r[i] + mid_r[i] + high_r[i];
+    }
+
+    if let Some(ceiling) = params.ceiling_dbtp {
+        apply_lookahead_limiter(left, right, sample_rate, ceiling, 0.08, 5.0, 0.0);
     }
 }
 

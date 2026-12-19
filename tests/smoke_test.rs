@@ -7,9 +7,9 @@ use auralis::mcp::handle_mcp_request;
 use auralis::model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, Clip,
     DrumKitPreset, DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig,
-    FxAutomationParam, FxConfig, GlideMode, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent,
-    Pattern, PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, TailTrimConfig, Track,
-    UnisonConfig, Waveform,
+    FxAutomationParam, FxConfig, GlideMode, InstrumentConfig, LfoConfig, LoopPoints,
+    MultibandBandConfig, NoteEvent, Pattern, PitchEnvelope, SampleZone, Send, SendTap, Song,
+    SynthTimbre, TailTrimConfig, Track, UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
 use auralis::recipes::{
@@ -6388,4 +6388,194 @@ fn test_master_output_routing_and_fx_automation_prelint() {
             .any(|f| f.code == "UNKNOWN_AUTOMATION_TARGET")
     );
     assert!(!compile_song(&broken).samples.is_empty());
+}
+
+#[test]
+fn test_multiband_crossover_unity_sum_and_band_isolation() {
+    let unity_band = MultibandBandConfig {
+        threshold_db: 0.0,
+        ratio: 1.0,
+        attack_sec: 0.01,
+        release_sec: 0.1,
+        makeup_db: 0.0,
+    };
+    let make_noise_and_sine_song = |master_fx: Vec<FxConfig>| Song {
+        tempo: 120.0,
+        master_fx,
+        tracks: vec![
+            Track {
+                id: "sub".to_string(),
+                instrument: InstrumentConfig::Synth {
+                    waveform: Waveform::Sine,
+                    adsr: Adsr {
+                        attack_sec: 0.005,
+                        decay_sec: 0.05,
+                        sustain_level: 1.0,
+                        release_sec: 0.05,
+                    },
+                    timbre: None,
+                    pitch_env: None,
+                    unison: None,
+                    lfo: None,
+                    fm: None,
+                    filter_env: None,
+                },
+                fx: Vec::new(),
+                output: None,
+                mute: false,
+                solo: false,
+                gain_db: 0.0,
+                pan: 0.0,
+                automation: Vec::new(),
+                sends: Vec::new(),
+                clips: Vec::new(),
+                events: vec![NoteEvent {
+                    start_beats: 0.0,
+                    duration_beats: 2.0,
+                    midi_note: 36, // ~65 Hz
+                    velocity: 0.85,
+                    ..Default::default()
+                }],
+            },
+            Track {
+                id: "high".to_string(),
+                instrument: InstrumentConfig::Synth {
+                    waveform: Waveform::Noise,
+                    adsr: Adsr {
+                        attack_sec: 0.005,
+                        decay_sec: 0.05,
+                        sustain_level: 1.0,
+                        release_sec: 0.05,
+                    },
+                    timbre: None,
+                    pitch_env: None,
+                    unison: None,
+                    lfo: None,
+                    fm: None,
+                    filter_env: None,
+                },
+                fx: vec![FxConfig::HighPass {
+                    cutoff_hz: 4000.0,
+                    q: Some(0.9),
+                }],
+                output: None,
+                mute: false,
+                solo: false,
+                gain_db: -3.0,
+                pan: 0.0,
+                automation: Vec::new(),
+                sends: Vec::new(),
+                clips: Vec::new(),
+                events: vec![NoteEvent {
+                    start_beats: 0.0,
+                    duration_beats: 2.0,
+                    midi_note: 72,
+                    velocity: 0.80,
+                    ..Default::default()
+                }],
+            },
+        ],
+        ..Default::default()
+    };
+
+    let dry = compile_song(&make_noise_and_sine_song(Vec::new()));
+    let unity = compile_song(&make_noise_and_sine_song(vec![
+        FxConfig::MultibandCompressor {
+            low_crossover_hz: 200.0,
+            high_crossover_hz: 2500.0,
+            low: unity_band,
+            mid: unity_band,
+            high: unity_band,
+            ceiling_dbtp: None,
+        },
+    ]));
+    let dry_tel = analyze_audio(&dry.samples, dry.sample_rate, 2, None);
+    let unity_tel = analyze_audio(&unity.samples, unity.sample_rate, 2, None);
+    assert!(
+        (unity_tel.rms_dbfs - dry_tel.rms_dbfs).abs() < 0.25,
+        "expected unity LR4 crossover sum RMS near dry ({} vs {})",
+        unity_tel.rms_dbfs,
+        dry_tel.rms_dbfs
+    );
+
+    // Squash only the low band while keeping mid/high untouched
+    let low_compressed = compile_song(&make_noise_and_sine_song(vec![
+        FxConfig::MultibandCompressor {
+            low_crossover_hz: 200.0,
+            high_crossover_hz: 2500.0,
+            low: MultibandBandConfig {
+                threshold_db: -36.0,
+                ratio: 10.0,
+                attack_sec: 0.002,
+                release_sec: 0.08,
+                makeup_db: 0.0,
+            },
+            mid: unity_band,
+            high: unity_band,
+            ceiling_dbtp: None,
+        },
+    ]));
+    let lc_tel = analyze_audio(&low_compressed.samples, low_compressed.sample_rate, 2, None);
+    assert!(
+        lc_tel.spectral_bands.sub_bass_ratio < unity_tel.spectral_bands.sub_bass_ratio * 0.7,
+        "expected low-only multiband compression to reduce sub_bass_ratio ({} vs {})",
+        lc_tel.spectral_bands.sub_bass_ratio,
+        unity_tel.spectral_bands.sub_bass_ratio
+    );
+}
+
+#[test]
+fn test_multiband_compressor_ceiling_prelint_and_recipe() {
+    let manifest = json!({
+        "master_recipe": "master_multiband_tight",
+        "tempo": 128.0,
+        "time_signature": [4, 4],
+        "tracks": [
+            {
+                "id": "kick",
+                "instrument": { "recipe": "drum_punchy_modern" },
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 0.5, "midi_note": 36, "velocity": 0.95 },
+                    { "start_beats": 1.0, "duration_beats": 0.5, "midi_note": 38, "velocity": 0.82 }
+                ]
+            },
+            {
+                "id": "bass",
+                "instrument": { "recipe": "synth_pwm_retro_bass" },
+                "fx": [{ "recipe": "track_tight_bass_carve" }],
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 1.0, "midi_note": 40, "velocity": 0.90 },
+                    { "start_beats": 1.0, "duration_beats": 1.0, "midi_note": 43, "velocity": 0.76 }
+                ]
+            },
+            {
+                "id": "lead",
+                "instrument": { "recipe": "synth_warm_supersaw" },
+                "gain_db": -3.0,
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 1.0, "midi_note": 67, "velocity": 0.88 },
+                    { "start_beats": 1.0, "duration_beats": 1.0, "midi_note": 71, "velocity": 0.72 }
+                ]
+            }
+        ]
+    });
+
+    let song = parse_song_json(&manifest.to_string()).unwrap();
+    let audit = analyze_manifest(&song);
+    assert!(
+        !audit
+            .findings
+            .iter()
+            .any(|f| f.code == "MISSING_MASTER_DYNAMICS"),
+        "MultibandCompressor must satisfy MISSING_MASTER_DYNAMICS: {:?}",
+        audit.findings
+    );
+
+    let audio = compile_song(&song);
+    let tel = analyze_audio(&audio.samples, audio.sample_rate, 2, None);
+    assert!(
+        tel.true_peak_dbtp <= -0.9,
+        "expected multiband ceiling <= -0.9 dBTP, got {}",
+        tel.true_peak_dbtp
+    );
 }

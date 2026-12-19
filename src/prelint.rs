@@ -459,7 +459,10 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
         && !song.master_fx.iter().any(|fx| {
             matches!(
                 fx,
-                FxConfig::SoftClip | FxConfig::Compressor { .. } | FxConfig::Limiter { .. }
+                FxConfig::SoftClip
+                    | FxConfig::Compressor { .. }
+                    | FxConfig::Limiter { .. }
+                    | FxConfig::MultibandCompressor { .. }
             )
         })
     {
@@ -469,7 +472,7 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
             track_id: None,
             message: "Multi-track mix has no SoftClip, Compressor, or Limiter on `master_fx`."
                 .to_string(),
-            fix_hint: "Add `{\"type\": \"limiter\"}`, `{\"type\": \"softclip\"}`, or `Compressor` in `master_fx` to prevent summed peak clipping.".to_string(),
+            fix_hint: "Add `{\"type\": \"limiter\"}`, `{\"type\": \"multiband_compressor\"}`, `{\"type\": \"softclip\"}`, or `Compressor` in `master_fx` to prevent summed peak clipping.".to_string(),
         });
     }
 
