@@ -10,7 +10,7 @@
 </p>
 
 ## For AI Agents
-See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0026`).
+See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural boundaries, and git workflow, [DESIGN.md](DESIGN.md) for invariants, [skills/](skills/) for anti-generic composition & sound-design skills, and [doc/adr/](doc/adr/) for Architecture Decision Records (`ADR-0001` through `ADR-0027`).
 
 ## Capabilities (`v0.3.0`)
 - **Declarative Composition**: JSON/YAML `Song` manifests with reusable `Pattern` definitions, track `Clip` scheduling (`repeat`, `transpose_semitones`, `velocity_scale`), chords, portamento (`slide_to_midi`), and seamless `LoopPoints`.
@@ -25,7 +25,7 @@ See [AGENTS.md](AGENTS.md) for crate layout, exact commands, architectural bound
 - **Deterministic Parallel DSP & FX**: Multi-threaded track rendering (`std::thread::scope`), parametric `Eq` (low-shelf/peak/high-shelf bands, up to 8), send/return `buses` for shared reverb/delay/parallel compression, generic IR `Convolve` engine (mono/stereo WAV, auto-resample, FFT partitioned cab/reverb impulse responses), resonant `LowPass` / `HighPass` / `BandPass` biquad filters, beat-synced `FilterSweep`, 2× oversampled `Saturate`/`SoftClip` waveshaping, `Compressor`, stereo-linked 4× lookahead true-peak `Limiter`, optional `master_target_lufs` loudness trim, track-keyed `Sidechain` ducking, `StereoWidth`, tempo-synced ping-pong `Delay`, Schroeder stereo `Reverb`, and `master_fx`.
 - **Game & DAW Export**: 16-bit TPDF-dithered PCM, 24-bit PCM, and 32-bit float WAV (`--format 16|24|f32`) with RIFF `smpl` loop chunks, OGG Vorbis with `LOOPSTART`/`LOOPLENGTH` tags (via `ffmpeg`), and equal-length `--stems` export.
 - **Closed-Loop Auditory Telemetry**: ITU-R BS.1770-4 `integrated_lufs` / `short_term_max_lufs` / `momentary_max_lufs` / `lra_lu`, 4× oversampled `true_peak_dbtp`, Peak/RMS dBFS, crest factor, stereo correlation, side-to-mid ratio, 32-window Hann FFT spectral energy ratios, time-sliced `sections`, and automated mix `diagnostics`.
-- **MCP Server & Recipe Packs**: Built-in stdio server exposing `auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, `auralis_list_recipes`, and `auralis_get_recipe`, plus `prompts` and `resources` serving all 4 `skills/`, and `auralis recipes` CLI for composable drum, synth, bus, and mastering JSON presets.
+- **MCP Server & Inline Recipes**: Built-in stdio server exposing `auralis_init_manifest`, `auralis_lint_manifest`, `auralis_compile_audio`, `auralis_inspect_soundfont`, `auralis_eval_wav`, `auralis_list_recipes`, and `auralis_get_recipe`, plus `prompts` and `resources` serving all 4 `skills/`, `auralis recipes` CLI, and deterministic inline `"recipe"` / `"master_recipe"` macro expansion across CLI & MCP.
 
 ## Install
 

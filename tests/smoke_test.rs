@@ -11,7 +11,9 @@ use auralis::model::{
     PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, Track, UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
-use auralis::recipes::{RecipeCategory, get_recipe, list_recipes};
+use auralis::recipes::{
+    RecipeCategory, expand_manifest_json, get_recipe, list_recipes, parse_song_json,
+};
 use auralis::resolve_asset_path;
 use auralis::sampler::cubic_interpolate;
 use auralis::synth::{DeterministicNoise, calculate_envelope, generate_sample};
@@ -5368,4 +5370,225 @@ fn test_layered_lead_recipes_and_synth_sf_lint() {
             audit.findings
         );
     }
+}
+
+#[test]
+fn test_inline_recipe_macro_expansion_bit_identical() {
+    let recipe_manifest = json!({
+        "master_recipe": "master_streaming_14",
+        "master_target_lufs": -13.0,
+        "tempo": 124.0,
+        "time_signature": [4, 4],
+        "buses": [
+            {
+                "recipe": "bus_parallel_drum_smash",
+                "gain_db": -4.5
+            },
+            {
+                "recipe": "bus_vocal_hall"
+            }
+        ],
+        "tracks": [
+            {
+                "id": "kick",
+                "instrument": {
+                    "recipe": "drum_punchy_modern"
+                },
+                "sends": [
+                    { "bus": "drum_smash", "amount": 0.35 }
+                ],
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 0.5, "midi_note": 36, "velocity": 0.92 },
+                    { "start_beats": 1.0, "duration_beats": 0.5, "midi_note": 42, "velocity": 0.62 }
+                ]
+            },
+            {
+                "id": "bass_lead",
+                "instrument": {
+                    "recipe": "synth_warm_supersaw",
+                    "unison": { "voices": 3 }
+                },
+                "fx": [
+                    { "recipe": "track_tight_bass_carve" },
+                    { "type": "gain", "gain_db": -1.5 }
+                ],
+                "sends": [
+                    { "bus": "hall_reverb", "amount": 0.2 }
+                ],
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 1.0, "midi_note": 48, "velocity": 0.85 },
+                    { "start_beats": 1.0, "duration_beats": 1.0, "midi_note": 55, "velocity": 0.72 }
+                ]
+            }
+        ]
+    });
+
+    let explicit_manifest = json!({
+        "master_target_lufs": -13.0,
+        "master_fx": get_recipe("master_streaming_14").unwrap().snippet_json["master_fx"].clone(),
+        "tempo": 124.0,
+        "time_signature": [4, 4],
+        "buses": [
+            {
+                "id": "drum_smash",
+                "gain_db": -4.5,
+                "fx": get_recipe("bus_parallel_drum_smash").unwrap().snippet_json["fx"].clone()
+            },
+            get_recipe("bus_vocal_hall").unwrap().snippet_json
+        ],
+        "tracks": [
+            {
+                "id": "kick",
+                "instrument": { "kit": "punchy_modern" },
+                "sends": [
+                    { "bus": "drum_smash", "amount": 0.35 }
+                ],
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 0.5, "midi_note": 36, "velocity": 0.92 },
+                    { "start_beats": 1.0, "duration_beats": 0.5, "midi_note": 42, "velocity": 0.62 }
+                ]
+            },
+            {
+                "id": "bass_lead",
+                "instrument": {
+                    "waveform": "sawtooth",
+                    "adsr": { "attack_sec": 0.015, "decay_sec": 0.28, "sustain_level": 0.72, "release_sec": 0.35 },
+                    "unison": { "voices": 3, "detune_cents": 18.0, "stereo_spread": 0.85 },
+                    "lfo": { "rate_hz": 4.8, "depth_semitones": 0.08 },
+                    "filter_env": { "start_cutoff_hz": 5200.0, "end_cutoff_hz": 900.0, "decay_sec": 0.45, "q": 1.3 },
+                    "timbre": { "sub_osc_mix": 0.22, "noise_mix": 0.03 }
+                },
+                "fx": [
+                    { "type": "highpass", "cutoff_hz": 32.0, "q": 0.707 },
+                    { "type": "eq", "bands": [
+                        { "type": "peak", "freq_hz": 240.0, "gain_db": -2.5, "q": 1.4 },
+                        { "type": "peak", "freq_hz": 850.0, "gain_db": 2.0, "q": 1.1 }
+                    ]},
+                    { "type": "sidechain", "source_track": "kick", "amount": 0.65, "threshold_db": -22.0, "attack_sec": 0.004, "release_sec": 0.14 },
+                    { "type": "gain", "gain_db": -1.5 }
+                ],
+                "sends": [
+                    { "bus": "hall_reverb", "amount": 0.2 }
+                ],
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 1.0, "midi_note": 48, "velocity": 0.85 },
+                    { "start_beats": 1.0, "duration_beats": 1.0, "midi_note": 55, "velocity": 0.72 }
+                ]
+            }
+        ]
+    });
+
+    let song_from_recipe = parse_song_json(&recipe_manifest.to_string()).expect("recipe manifest");
+    let song_explicit = parse_song_json(&explicit_manifest.to_string()).expect("explicit manifest");
+    assert_eq!(song_from_recipe, song_explicit);
+
+    let pcm_recipe = compile_song(&song_from_recipe);
+    let pcm_explicit = compile_song(&song_explicit);
+    assert_eq!(pcm_recipe.samples, pcm_explicit.samples);
+
+    let legacy_raw = std::fs::read_to_string("examples/showcase_daw_modern.json")
+        .expect("read showcase_daw_modern.json");
+    let legacy_direct: Song = serde_json::from_str(&legacy_raw).unwrap();
+    let legacy_parsed = parse_song_json(&legacy_raw).unwrap();
+    assert_eq!(legacy_direct, legacy_parsed);
+}
+
+#[test]
+fn test_inline_recipe_mcp_and_validation_errors() {
+    let manifest_str = json!({
+        "master_recipe": "master_cinematic_18",
+        "tempo": 110.0,
+        "time_signature": [4, 4],
+        "tracks": [
+            {
+                "id": "bell",
+                "instrument": { "recipe": "synth_fm_glass_bell" },
+                "events": [
+                    { "start_beats": 0.0, "duration_beats": 0.75, "midi_note": 72, "velocity": 0.85 },
+                    { "start_beats": 1.0, "duration_beats": 0.75, "midi_note": 76, "velocity": 0.65 }
+                ]
+            }
+        ]
+    })
+    .to_string();
+
+    let lint_resp = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 101,
+        "method": "tools/call",
+        "params": {
+            "name": "auralis_lint_manifest",
+            "arguments": { "manifest_json": manifest_str }
+        }
+    }));
+    assert_ne!(lint_resp["result"]["isError"], json!(true), "{lint_resp}");
+    let lint_text = lint_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    let lint_val: Value = serde_json::from_str(lint_text).unwrap();
+    assert!(lint_val["quality_score"].as_u64().unwrap_or(0) > 0);
+
+    let out_wav = std::env::temp_dir().join("auralis_inline_recipe_mcp_test.wav");
+    let _ = std::fs::remove_file(&out_wav);
+    let compile_resp = handle_mcp_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 102,
+        "method": "tools/call",
+        "params": {
+            "name": "auralis_compile_audio",
+            "arguments": {
+                "manifest_json": manifest_str,
+                "output_wav_path": out_wav.to_string_lossy()
+            }
+        }
+    }));
+    assert_ne!(
+        compile_resp["result"]["isError"],
+        json!(true),
+        "{compile_resp}"
+    );
+    assert!(out_wav.exists());
+    let _ = std::fs::remove_file(&out_wav);
+
+    let bad_unknown = json!({
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "tracks": [{ "id": "t", "instrument": { "recipe": "missing_id" }, "events": [] }]
+    })
+    .to_string();
+    assert!(
+        expand_manifest_json(&bad_unknown)
+            .unwrap_err()
+            .contains("Unknown recipe")
+    );
+
+    let bad_slot = json!({
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "tracks": [{
+            "id": "t",
+            "instrument": { "recipe": "drum_punchy_modern" },
+            "fx": [{ "recipe": "bus_vocal_hall" }],
+            "events": []
+        }]
+    })
+    .to_string();
+    assert!(
+        parse_song_json(&bad_slot)
+            .unwrap_err()
+            .contains("cannot be spliced")
+    );
+
+    let bad_extra_fx_key = json!({
+        "tempo": 120.0,
+        "time_signature": [4, 4],
+        "master_fx": [{ "recipe": "track_tight_bass_carve", "extra": 1 }],
+        "tracks": []
+    })
+    .to_string();
+    assert!(
+        parse_song_json(&bad_extra_fx_key)
+            .unwrap_err()
+            .contains("only supports")
+    );
 }

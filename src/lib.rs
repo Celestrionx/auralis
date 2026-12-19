@@ -23,7 +23,10 @@ pub use prelint::{
     Archetype, AuditSeverity, ManifestAudit, PreLintFinding, analyze_manifest,
     build_archetype_song, parse_archetype,
 };
-pub use recipes::{AudioRecipe, RecipeCategory, get_recipe, list_recipes, parse_recipe_category};
+pub use recipes::{
+    AudioRecipe, RecipeCategory, expand_manifest_json, expand_manifest_value, get_recipe,
+    list_recipes, parse_recipe_category, parse_song_json,
+};
 pub use soundfont::resolve_asset_path;
 pub use telemetry::{
     AudioTelemetry, LoopTelemetry, SectionTelemetry, SpectralEnergy, StemTelemetry, analyze_audio,

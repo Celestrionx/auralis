@@ -3,9 +3,8 @@ use auralis::graph::{
     read_wav_loop_points, read_wav_samples, stem_output_path,
 };
 use auralis::mcp::run_stdio_mcp_server;
-use auralis::model::Song;
 use auralis::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
-use auralis::recipes::{get_recipe, list_recipes, parse_recipe_category};
+use auralis::recipes::{get_recipe, list_recipes, parse_recipe_category, parse_song_json};
 use auralis::telemetry::{StemTelemetry, analyze_audio, summarize_stem_telemetry};
 use clap::{Parser, Subcommand};
 use std::fs;
@@ -93,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Lint { manifest, strict } => {
             let content = fs::read_to_string(&manifest)?;
-            let song: Song = serde_json::from_str(&content)?;
+            let song = parse_song_json(&content).map_err(std::io::Error::other)?;
             let audit = analyze_manifest(&song);
             println!("{}", serde_json::to_string_pretty(&audit)?);
             if strict && !audit.passed {
@@ -113,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let wav_format = parse_wav_format(&format).map_err(std::io::Error::other)?;
             let content = fs::read_to_string(&manifest)?;
-            let song: Song = serde_json::from_str(&content)?;
+            let song = parse_song_json(&content).map_err(std::io::Error::other)?;
             let pre_audit = analyze_manifest(&song);
             let (rendered, stem_buffers) = if stems {
                 compile_song_with_stems(&song)

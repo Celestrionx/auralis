@@ -1,5 +1,6 @@
+use crate::model::Song;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +53,265 @@ pub fn list_recipes(category: Option<RecipeCategory>) -> Vec<AudioRecipe> {
 pub fn get_recipe(id: &str) -> Option<AudioRecipe> {
     let norm = id.trim().to_ascii_lowercase();
     all_recipes().into_iter().find(|r| r.id == norm)
+}
+
+/// Expands inline `"recipe"` / `"master_recipe"` references inside a manifest JSON string.
+pub fn expand_manifest_json(raw: &str) -> Result<String, String> {
+    let value: Value =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid manifest JSON: {e}"))?;
+    let expanded = expand_manifest_value(value)?;
+    serde_json::to_string_pretty(&expanded)
+        .map_err(|e| format!("Failed to serialize expanded manifest: {e}"))
+}
+
+/// Parses a `Song` manifest after deterministically expanding any inline recipe references.
+///
+/// Legacy manifests without `"recipe"` or `"master_recipe"` keys take the direct
+/// `serde_json::from_str` path so existing renders remain untouched.
+pub fn parse_song_json(raw: &str) -> Result<Song, String> {
+    let value: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if !contains_recipe_ref(&value) {
+        return serde_json::from_str::<Song>(raw).map_err(|e| e.to_string());
+    }
+    let expanded = expand_manifest_value(value)?;
+    serde_json::from_value::<Song>(expanded).map_err(|e| e.to_string())
+}
+
+/// Expands inline `"recipe"` / `"master_recipe"` references across `Song`,
+/// `Track.instrument`, `Bus`, and `fx`/`master_fx` slots, merging user overrides on top.
+pub fn expand_manifest_value(root: Value) -> Result<Value, String> {
+    let mut obj = match root {
+        Value::Object(map) => map,
+        _ => return Err("Song manifest root must be a JSON object.".to_string()),
+    };
+
+    if let Some(song_recipe_val) = extract_song_master_recipe(&mut obj)? {
+        let recipe_id = expect_recipe_id(&song_recipe_val, "song root")?;
+        let recipe = resolve_recipe(recipe_id, "song root")?;
+        if recipe.category != RecipeCategory::Mastering || !recipe.snippet_json.is_object() {
+            return Err(format!(
+                "Recipe '{}' ({}) cannot be expanded at song root; expected a mastering recipe.",
+                recipe.id,
+                recipe.category.as_str()
+            ));
+        }
+        let Value::Object(merged) = merge_json_values(recipe.snippet_json, Value::Object(obj))
+        else {
+            unreachable!("merging two JSON objects always produces an object");
+        };
+        obj = merged;
+    }
+
+    if let Some(master_fx) = obj.get_mut("master_fx") {
+        expand_fx_array(master_fx, "master_fx")?;
+    }
+
+    if let Some(buses_val) = obj.get_mut("buses") {
+        let buses = buses_val
+            .as_array_mut()
+            .ok_or_else(|| "Manifest field 'buses' must be a JSON array.".to_string())?;
+        for (idx, bus_val) in buses.iter_mut().enumerate() {
+            let ctx = format!("buses[{idx}]");
+            expand_bus_value(bus_val, &ctx)?;
+        }
+    }
+
+    if let Some(tracks_val) = obj.get_mut("tracks") {
+        let tracks = tracks_val
+            .as_array_mut()
+            .ok_or_else(|| "Manifest field 'tracks' must be a JSON array.".to_string())?;
+        for (idx, track_val) in tracks.iter_mut().enumerate() {
+            let track_obj = track_val
+                .as_object_mut()
+                .ok_or_else(|| format!("Manifest entry 'tracks[{idx}]' must be a JSON object."))?;
+            if let Some(inst_val) = track_obj.get_mut("instrument") {
+                let ctx = format!("tracks[{idx}].instrument");
+                expand_instrument_value(inst_val, &ctx)?;
+            }
+            if let Some(fx_val) = track_obj.get_mut("fx") {
+                let ctx = format!("tracks[{idx}].fx");
+                expand_fx_array(fx_val, &ctx)?;
+            }
+        }
+    }
+
+    Ok(Value::Object(obj))
+}
+
+fn contains_recipe_ref(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj.contains_key("master_recipe") || obj.contains_key("recipe") {
+        return true;
+    }
+    if array_has_recipe_ref(obj.get("master_fx")) {
+        return true;
+    }
+    if let Some(buses) = obj.get("buses").and_then(|v| v.as_array()) {
+        for bus in buses {
+            if let Some(b_obj) = bus.as_object()
+                && (b_obj.contains_key("recipe") || array_has_recipe_ref(b_obj.get("fx")))
+            {
+                return true;
+            }
+        }
+    }
+    if let Some(tracks) = obj.get("tracks").and_then(|v| v.as_array()) {
+        for track in tracks {
+            if let Some(t_obj) = track.as_object() {
+                if t_obj
+                    .get("instrument")
+                    .and_then(|v| v.as_object())
+                    .is_some_and(|i| i.contains_key("recipe"))
+                {
+                    return true;
+                }
+                if array_has_recipe_ref(t_obj.get("fx")) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn array_has_recipe_ref(val: Option<&Value>) -> bool {
+    val.and_then(|v| v.as_array()).is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item.as_object().is_some_and(|o| o.contains_key("recipe")))
+    })
+}
+
+fn extract_song_master_recipe(obj: &mut Map<String, Value>) -> Result<Option<Value>, String> {
+    match (obj.remove("master_recipe"), obj.remove("recipe")) {
+        (Some(_), Some(_)) => Err(
+            "Manifest root cannot specify both 'master_recipe' and 'recipe'; use 'master_recipe'."
+                .to_string(),
+        ),
+        (Some(v), None) | (None, Some(v)) => Ok(Some(v)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn expect_recipe_id<'a>(val: &'a Value, context: &str) -> Result<&'a str, String> {
+    let raw = val
+        .as_str()
+        .ok_or_else(|| format!("Recipe reference at '{context}' must be a string recipe id."))?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!(
+            "Recipe reference at '{context}' cannot be an empty string."
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn resolve_recipe(id: &str, context: &str) -> Result<AudioRecipe, String> {
+    get_recipe(id).ok_or_else(|| format!("Unknown recipe '{id}' referenced at '{context}'."))
+}
+
+fn expand_instrument_value(inst_val: &mut Value, context: &str) -> Result<(), String> {
+    let Some(obj) = inst_val.as_object_mut() else {
+        return Ok(());
+    };
+    let Some(recipe_val) = obj.remove("recipe") else {
+        return Ok(());
+    };
+    let recipe_id = expect_recipe_id(&recipe_val, context)?;
+    let recipe = resolve_recipe(recipe_id, context)?;
+    if !matches!(
+        recipe.category,
+        RecipeCategory::DrumKit | RecipeCategory::SynthTimbre
+    ) || !recipe.snippet_json.is_object()
+    {
+        return Err(format!(
+            "Recipe '{}' ({}) cannot be expanded at '{context}'; expected a drum_kit or synth_timbre recipe.",
+            recipe.id,
+            recipe.category.as_str()
+        ));
+    }
+    let user_val = std::mem::replace(inst_val, Value::Null);
+    *inst_val = merge_json_values(recipe.snippet_json, user_val);
+    Ok(())
+}
+
+fn expand_bus_value(bus_val: &mut Value, context: &str) -> Result<(), String> {
+    let Some(obj) = bus_val.as_object_mut() else {
+        return Err(format!("Manifest entry '{context}' must be a JSON object."));
+    };
+    if let Some(recipe_val) = obj.remove("recipe") {
+        let recipe_id = expect_recipe_id(&recipe_val, context)?;
+        let recipe = resolve_recipe(recipe_id, context)?;
+        if recipe.category != RecipeCategory::MixChain || !recipe.snippet_json.is_object() {
+            return Err(format!(
+                "Recipe '{}' ({}) cannot be expanded at '{context}'; expected a mix_chain bus object recipe.",
+                recipe.id,
+                recipe.category.as_str()
+            ));
+        }
+        let user_val = std::mem::replace(bus_val, Value::Null);
+        *bus_val = merge_json_values(recipe.snippet_json, user_val);
+    }
+    if let Some(fx_val) = bus_val.as_object_mut().and_then(|o| o.get_mut("fx")) {
+        let fx_ctx = format!("{context}.fx");
+        expand_fx_array(fx_val, &fx_ctx)?;
+    }
+    Ok(())
+}
+
+fn expand_fx_array(fx_val: &mut Value, context: &str) -> Result<(), String> {
+    let items = fx_val
+        .as_array()
+        .ok_or_else(|| format!("Manifest field '{context}' must be a JSON array."))?;
+    let mut expanded = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let item_ctx = format!("{context}[{idx}]");
+        if let Some(obj) = item.as_object()
+            && let Some(recipe_val) = obj.get("recipe")
+        {
+            if obj.len() > 1 {
+                return Err(format!(
+                    "FX recipe splice at '{item_ctx}' only supports {{\"recipe\": \"<id>\"}} without extra keys."
+                ));
+            }
+            let recipe_id = expect_recipe_id(recipe_val, &item_ctx)?;
+            let recipe = resolve_recipe(recipe_id, &item_ctx)?;
+            let Some(fx_chain) = recipe.snippet_json.as_array() else {
+                return Err(format!(
+                    "Recipe '{}' ({}) cannot be spliced into '{item_ctx}'; expected an array mix_chain FX recipe.",
+                    recipe.id,
+                    recipe.category.as_str()
+                ));
+            };
+            expanded.extend(fx_chain.iter().cloned());
+            continue;
+        }
+        expanded.push(item.clone());
+    }
+    *fx_val = Value::Array(expanded);
+    Ok(())
+}
+
+fn merge_json_values(base: Value, override_val: Value) -> Value {
+    match (base, override_val) {
+        (Value::Object(mut base_map), Value::Object(override_map)) => {
+            for (k, v) in override_map {
+                match base_map.get_mut(&k) {
+                    Some(existing) if existing.is_object() && v.is_object() => {
+                        let old = std::mem::replace(existing, Value::Null);
+                        *existing = merge_json_values(old, v);
+                    }
+                    _ => {
+                        base_map.insert(k, v);
+                    }
+                }
+            }
+            Value::Object(base_map)
+        }
+        (_, override_other) => override_other,
+    }
 }
 
 fn all_recipes() -> Vec<AudioRecipe> {

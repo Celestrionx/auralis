@@ -2,9 +2,8 @@ use crate::graph::{
     compile_song, compile_song_with_stems, export_audio, read_wav_loop_points, read_wav_samples,
     stem_output_path,
 };
-use crate::model::Song;
 use crate::prelint::{analyze_manifest, build_archetype_song, parse_archetype};
-use crate::recipes::{get_recipe, list_recipes, parse_recipe_category};
+use crate::recipes::{get_recipe, list_recipes, parse_recipe_category, parse_song_json};
 use crate::soundfont::get_or_load_soundfont;
 use crate::telemetry::{StemTelemetry, analyze_audio, summarize_stem_telemetry};
 use serde_json::{Value, json};
@@ -229,7 +228,7 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                     },
                     {
                         "name": "auralis_lint_manifest",
-                        "description": "Run fast (<1ms) pre-render intelligence checks on a song manifest BEFORE synthesizing PCM audio, catching flat velocities, bare oscillators, missing Pattern/Clip structure, and mix collisions.",
+                        "description": "Run fast (<1ms) pre-render intelligence checks on a song manifest (supports inline recipe/master_recipe expansion) BEFORE synthesizing PCM audio.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -240,7 +239,7 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                     },
                     {
                         "name": "auralis_compile_audio",
-                        "description": "Compile a declarative song manifest into a WAV/OGG file and return both pre-render lint audit and post-render auditory telemetry (plus per-track stem telemetry when stems=true)",
+                        "description": "Compile a declarative song manifest (with automatic inline recipe/master_recipe expansion) into a WAV/OGG file and return pre-render lint audit plus post-render auditory telemetry",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -326,7 +325,7 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                         .get("manifest_json")
                         .and_then(|s| s.as_str())
                         .unwrap_or("");
-                    match serde_json::from_str::<Song>(manifest_str) {
+                    match parse_song_json(manifest_str) {
                         Ok(song) => {
                             let audit = analyze_manifest(&song);
                             mcp_text(serde_json::to_string_pretty(&audit).unwrap_or_default())
@@ -348,7 +347,7 @@ pub fn handle_mcp_request(request: &Value) -> Value {
                         .and_then(|b| b.as_bool())
                         .unwrap_or(false);
 
-                    match serde_json::from_str::<Song>(manifest_str) {
+                    match parse_song_json(manifest_str) {
                         Ok(song) => {
                             let pre_audit = analyze_manifest(&song);
                             let (rendered, stem_buffers) = if export_stems {

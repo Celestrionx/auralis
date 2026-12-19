@@ -26,4 +26,4 @@ description: Prevent generic AI music by enforcing structural Pattern/Clip arran
 | **Drums / Hats** | `DrumKit` GM map | Use `DrumKit` presets (`36` kick, `38` snare, `42`/`46` choked hats) + `drum_smash` parallel bus |
 
 ## 4. Recipes & Reference Manifests
-Query `auralis_list_recipes` / `auralis_get_recipe` (or `auralis recipes`) for starter drum kits, synth timbres, bus chains, and mastering presets. Inspect `examples/showcase_daw_modern.json`, `examples/showcase_synthwave.json`, and `examples/uk_drill_dark.json` before authoring from scratch.
+Query `auralis_list_recipes` / `auralis_get_recipe` (or `auralis recipes`) for starter drum kits, synth timbres, bus chains, and mastering presets. You can reference recipes directly inline—`master_recipe` at root, `"recipe"` in `instrument` or `buses[]` (with deep-merge overrides), or `{"recipe": "<id>"}` inside `fx`/`master_fx` arrays—and inspect `examples/showcase_daw_modern.json`, `examples/showcase_synthwave.json`, and `examples/uk_drill_dark.json` before authoring from scratch.
