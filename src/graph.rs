@@ -1,7 +1,8 @@
 use crate::model::{
     AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, DrumKitPreset,
-    DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxConfig, GlideMode,
-    InstrumentConfig, NoteEvent, Send, SendTap, Song, SynthTimbre, TailTrimConfig, Track, Waveform,
+    DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FxAutomationParam, FxConfig,
+    GlideMode, InstrumentConfig, NoteEvent, Send, SendTap, Song, SynthTimbre, TailTrimConfig,
+    Track, Waveform,
 };
 use crate::sampler::{
     cubic_interpolate, get_or_load_sample, render_sample_track, render_sampler_track,
@@ -153,11 +154,20 @@ struct NodeAutomation {
     gain_db: Option<PreparedLane>,
     pan: Option<PreparedLane>,
     sends: HashMap<String, PreparedLane>,
+    fx_params: HashMap<(usize, FxAutomationParam), PreparedLane>,
 }
 
 impl NodeAutomation {
     fn send_lane(&self, bus: &str) -> Option<&PreparedLane> {
         self.sends.get(bus)
+    }
+
+    fn fx_lane(&self, fx_index: usize, param: FxAutomationParam) -> Option<&PreparedLane> {
+        self.fx_params.get(&(fx_index, param))
+    }
+
+    fn has_fx_automation(&self, fx_index: usize) -> bool {
+        self.fx_params.keys().any(|&(idx, _)| idx == fx_index)
     }
 }
 
@@ -188,6 +198,7 @@ fn prepare_node_automation(
     lanes: &[AutomationLane],
     owner: &str,
     send_buses: &HashSet<&str>,
+    fx_list: &[FxConfig],
 ) -> NodeAutomation {
     let mut prepared = NodeAutomation::default();
     let mut seen: HashSet<String> = HashSet::new();
@@ -196,6 +207,9 @@ fn prepare_node_automation(
             AutomationTarget::GainDb => "gain_db".to_string(),
             AutomationTarget::Pan => "pan".to_string(),
             AutomationTarget::Send { bus } => format!("send:{}", bus),
+            AutomationTarget::FxParam { fx_index, param } => {
+                format!("fx:{}:{}", fx_index, param.as_str())
+            }
         };
         if !seen.insert(target_desc.clone()) {
             eprintln!(
@@ -212,6 +226,18 @@ fn prepare_node_automation(
                 );
                 continue;
             }
+            AutomationTarget::FxParam { fx_index, param } => {
+                let valid = fx_list
+                    .get(*fx_index)
+                    .is_some_and(|fx| fx.supports_automation_param(*param));
+                if !valid {
+                    eprintln!(
+                        "Warning: Automation lane {} on {} targets invalid fx index or unsupported param; ignored",
+                        target_desc, owner
+                    );
+                    continue;
+                }
+            }
             _ => {}
         }
         let Some(prepared_lane) = prepare_lane(lane, owner, &target_desc) else {
@@ -222,6 +248,11 @@ fn prepare_node_automation(
             AutomationTarget::Pan => prepared.pan = Some(prepared_lane),
             AutomationTarget::Send { bus } => {
                 prepared.sends.insert(bus.clone(), prepared_lane);
+            }
+            AutomationTarget::FxParam { fx_index, param } => {
+                prepared
+                    .fx_params
+                    .insert((*fx_index, *param), prepared_lane);
             }
         }
     }
@@ -469,25 +500,6 @@ fn compile_song_internal(
             .collect()
     };
 
-    // Pass 2: Parallel track FX chains (including Sidechain, Compressor, StereoWidth)
-    std::thread::scope(|scope| {
-        let sc_map = &sidechain_refs;
-        for (track, (left, right)) in song.tracks.iter().zip(track_buffers.iter_mut()) {
-            scope.spawn(move || {
-                apply_stereo_fx(left, right, &track.fx, sample_rate, sec_per_beat, sc_map);
-            });
-        }
-    });
-
-    let loop_samples = song.loop_points.map(|lp| {
-        let start_sample = (lp.start_beat * sec_per_beat * sample_rate as f32).round() as u32;
-        let end_sample = match lp.end_beat {
-            Some(eb) => (eb * sec_per_beat * sample_rate as f32).round() as u32,
-            None => total_samples as u32,
-        };
-        (start_sample, end_sample)
-    });
-
     // Resolve active buses: first occurrence of each bus id wins.
     let mut bus_indices: HashMap<&str, usize> = HashMap::new();
     let mut active_buses: Vec<&Bus> = Vec::new();
@@ -511,6 +523,7 @@ fn compile_song_internal(
                 &track.automation,
                 &format!("track '{}'", track.id),
                 &active_bus_ids,
+                &track.fx,
             )
         })
         .collect();
@@ -521,12 +534,75 @@ fn compile_song_internal(
                 &bus.automation,
                 &format!("bus '{}'", bus.id),
                 &active_bus_ids,
+                &bus.fx,
             )
         })
         .collect();
     let empty_bus_targets: HashSet<&str> = HashSet::new();
-    let master_automation =
-        prepare_node_automation(&song.master_automation, "master", &empty_bus_targets);
+    let master_automation = prepare_node_automation(
+        &song.master_automation,
+        "master",
+        &empty_bus_targets,
+        &song.master_fx,
+    );
+
+    let any_track_solo = song.tracks.iter().any(|t| t.solo);
+    let track_muted: Vec<bool> = song
+        .tracks
+        .iter()
+        .map(|t| t.mute || (any_track_solo && !t.solo))
+        .collect();
+
+    // Pass 2: Parallel track FX chains (muted tracks zeroed after sidechain extraction)
+    std::thread::scope(|scope| {
+        let sc_map = &sidechain_refs;
+        for ((track, (left, right)), (auto, &muted)) in song
+            .tracks
+            .iter()
+            .zip(track_buffers.iter_mut())
+            .zip(track_automations.iter().zip(track_muted.iter()))
+        {
+            scope.spawn(move || {
+                if muted {
+                    left.fill(0.0);
+                    right.fill(0.0);
+                } else {
+                    apply_stereo_fx(
+                        left,
+                        right,
+                        &track.fx,
+                        sample_rate,
+                        sec_per_beat,
+                        sc_map,
+                        auto,
+                    );
+                }
+            });
+        }
+    });
+
+    let loop_samples = song.loop_points.map(|lp| {
+        let start_sample = (lp.start_beat * sec_per_beat * sample_rate as f32).round() as u32;
+        let end_sample = match lp.end_beat {
+            Some(eb) => (eb * sec_per_beat * sample_rate as f32).round() as u32,
+            None => total_samples as u32,
+        };
+        (start_sample, end_sample)
+    });
+
+    let default_master_bus = match &song.master_output {
+        None => None,
+        Some(target) => match bus_indices.get(target.as_str()) {
+            Some(&idx) => Some(idx),
+            None => {
+                eprintln!(
+                    "Warning: Song master_output targets unknown bus '{}'; falling back to master",
+                    target
+                );
+                None
+            }
+        },
+    };
 
     // Greedy cycle-edge acceptance in manifest order, then deterministic Kahn order
     // (manifest-index tie-break) for bus processing.
@@ -663,7 +739,7 @@ fn compile_song_internal(
         }
 
         let track_output_bus = match &track.output {
-            None => None,
+            None => default_master_bus,
             Some(target) => match bus_indices.get(target.as_str()) {
                 Some(&idx) => Some(idx),
                 None => {
@@ -671,7 +747,7 @@ fn compile_song_internal(
                         "Warning: Track '{}' output targets unknown bus '{}'; routing to master",
                         track.id, target
                     );
-                    None
+                    default_master_bus
                 }
             },
         };
@@ -706,10 +782,15 @@ fn compile_song_internal(
     };
 
     // Process buses in deterministic topological order.
+    let any_bus_solo = active_buses.iter().any(|b| b.solo);
     for &bus_idx in &topo_order {
         let bus = active_buses[bus_idx];
+        let bus_muted = bus.mute || (any_bus_solo && !bus.solo);
         let (mut left, mut right) = std::mem::take(&mut bus_buffers[bus_idx]);
-        if !bus.fx.is_empty() {
+        if bus_muted {
+            left.fill(0.0);
+            right.fill(0.0);
+        } else if !bus.fx.is_empty() {
             apply_stereo_fx(
                 &mut left,
                 &mut right,
@@ -717,6 +798,7 @@ fn compile_song_internal(
                 sample_rate,
                 sec_per_beat,
                 &sidechain_refs,
+                &bus_automations[bus_idx],
             );
         }
         let has_pre_fader_send = bus
@@ -778,6 +860,7 @@ fn compile_song_internal(
             sample_rate,
             sec_per_beat,
             &sidechain_refs,
+            &master_automation,
         );
     }
     apply_channel_strip(
@@ -1453,45 +1536,103 @@ fn convolve_channel(input: &[f32], ir: &[f32]) -> Vec<f32> {
     output
 }
 
-fn apply_convolution_fx(
-    left: &mut [f32],
-    right: &mut [f32],
-    ir_path: &str,
+struct ConvolveParams<'a> {
+    ir_path: &'a str,
     mix: f32,
     gain_db: f32,
     sample_rate: u32,
-) {
-    let wet = mix.clamp(0.0, 1.0);
-    if wet <= 0.0 {
+    sec_per_beat: f32,
+    mix_lane: Option<&'a PreparedLane>,
+    gain_lane: Option<&'a PreparedLane>,
+}
+
+fn apply_convolution_fx(left: &mut [f32], right: &mut [f32], params: ConvolveParams<'_>) {
+    if params.mix_lane.is_none() && params.mix.clamp(0.0, 1.0) <= 0.0 {
         return;
     }
-    let sample = match get_or_load_sample(ir_path) {
+    let sample = match get_or_load_sample(params.ir_path) {
         Ok(sample) => sample,
         Err(err) => {
-            eprintln!("Warning: Failed to load IR '{}': {}", ir_path, err);
+            eprintln!("Warning: Failed to load IR '{}': {}", params.ir_path, err);
             return;
         }
     };
     if sample.left.is_empty() || sample.right.is_empty() {
-        eprintln!("Warning: IR '{}' is empty; bypassing convolve", ir_path);
+        eprintln!(
+            "Warning: IR '{}' is empty; bypassing convolve",
+            params.ir_path
+        );
         return;
     }
 
-    let gain = 10.0_f32.powf(gain_db.clamp(-60.0, 36.0) / 20.0);
-    let ir_left: Vec<f32> = resample_ir(&sample.left, sample.sample_rate, sample_rate)
-        .into_iter()
-        .map(|v| v * gain)
-        .collect();
-    let ir_right: Vec<f32> = resample_ir(&sample.right, sample.sample_rate, sample_rate)
-        .into_iter()
-        .map(|v| v * gain)
-        .collect();
+    let ir_left = resample_ir(&sample.left, sample.sample_rate, params.sample_rate);
+    let ir_right = resample_ir(&sample.right, sample.sample_rate, params.sample_rate);
     let wet_left = convolve_channel(left, &ir_left);
     let wet_right = convolve_channel(right, &ir_right);
-    let dry = 1.0 - wet;
+
+    if params.mix_lane.is_none() && params.gain_lane.is_none() {
+        let wet = params.mix.clamp(0.0, 1.0);
+        let dry = 1.0 - wet;
+        let gain = 10.0_f32.powf(params.gain_db.clamp(-60.0, 36.0) / 20.0);
+        for i in 0..left.len() {
+            left[i] = left[i] * dry + wet_left[i] * (gain * wet);
+            right[i] = right[i] * dry + wet_right[i] * (gain * wet);
+        }
+        return;
+    }
+
+    let sr = params.sample_rate.max(1) as f32;
+    let spb = params.sec_per_beat.max(1e-6);
+    let mut mix_sm = ParamSmoother::new(
+        params
+            .mix_lane
+            .map_or(params.mix, |l| l.value_at(0.0))
+            .clamp(0.0, 1.0),
+        params.sample_rate,
+    );
+    let mut gain_sm = ParamSmoother::new(
+        params
+            .gain_lane
+            .map_or(params.gain_db, |l| l.value_at(0.0))
+            .clamp(-60.0, 36.0),
+        params.sample_rate,
+    );
     for i in 0..left.len() {
-        left[i] = left[i] * dry + wet_left[i] * wet;
-        right[i] = right[i] * dry + wet_right[i] * wet;
+        let beat = (i as f32 / sr) / spb;
+        let wet = mix_sm.step(
+            params
+                .mix_lane
+                .map_or(params.mix, |l| l.value_at(beat))
+                .clamp(0.0, 1.0),
+        );
+        let gain_db_cur = gain_sm.step(
+            params
+                .gain_lane
+                .map_or(params.gain_db, |l| l.value_at(beat))
+                .clamp(-60.0, 36.0),
+        );
+        let gain = 10.0_f32.powf(gain_db_cur / 20.0);
+        let dry = 1.0 - wet;
+        left[i] = left[i] * dry + wet_left[i] * (gain * wet);
+        right[i] = right[i] * dry + wet_right[i] * (gain * wet);
+    }
+}
+
+struct ParamSmoother {
+    state: f32,
+    alpha: f32,
+}
+
+impl ParamSmoother {
+    fn new(init: f32, sample_rate: u32) -> Self {
+        let tau_sec = 0.005_f32;
+        let alpha = (-1.0 / (tau_sec * sample_rate.max(1) as f32)).exp();
+        Self { state: init, alpha }
+    }
+
+    fn step(&mut self, target: f32) -> f32 {
+        self.state += (1.0 - self.alpha) * (target - self.state);
+        self.state
     }
 }
 
@@ -1499,21 +1640,21 @@ fn apply_time_varying_biquad<F>(
     left: &mut [f32],
     right: &mut [f32],
     sample_rate: u32,
-    q: f32,
     mode: FilterSweepMode,
     block_size: usize,
-    cutoff_at: F,
+    params_at: F,
 ) where
-    F: Fn(usize) -> f32,
+    F: Fn(usize) -> (f32, f32),
 {
     let (mut lx1, mut lx2, mut ly1, mut ly2) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
     let (mut rx1, mut rx2, mut ry1, mut ry2) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
-    let (mut b0, mut b1, mut b2, mut a1, mut a2) =
-        rbj_biquad_coeffs(sample_rate, cutoff_at(0), q, mode);
+    let (c0, q0) = params_at(0);
+    let (mut b0, mut b1, mut b2, mut a1, mut a2) = rbj_biquad_coeffs(sample_rate, c0, q0, mode);
 
     for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
         if i > 0 && i % block_size == 0 {
-            (b0, b1, b2, a1, a2) = rbj_biquad_coeffs(sample_rate, cutoff_at(i), q, mode);
+            let (ci, qi) = params_at(i);
+            (b0, b1, b2, a1, a2) = rbj_biquad_coeffs(sample_rate, ci, qi, mode);
         }
         let lx0 = *l;
         let ly0 = b0 * lx0 + b1 * lx1 + b2 * lx2 - a1 * ly1 - a2 * ly2;
@@ -1585,13 +1726,12 @@ fn apply_filter_envelope(
         left,
         right,
         sample_rate,
-        fe.q,
         FilterSweepMode::LowPass,
         16,
         |i| {
             let t = i as f32 / sample_rate as f32;
             let frac = (t / decay).clamp(0.0, 1.0);
-            start_hz * ratio.powf(frac)
+            (start_hz * ratio.powf(frac), fe.q)
         },
     );
 }
@@ -1618,11 +1758,80 @@ fn apply_filter_sweep(
     let start_sec = params.start_beat * sec_per_beat;
     let span_sec = ((params.end_beat - params.start_beat) * sec_per_beat).max(0.001);
 
-    apply_time_varying_biquad(left, right, sample_rate, params.q, params.mode, 32, |i| {
+    apply_time_varying_biquad(left, right, sample_rate, params.mode, 32, |i| {
         let t = i as f32 / sample_rate as f32;
         let frac = ((t - start_sec) / span_sec).clamp(0.0, 1.0);
-        s0 * ratio.powf(frac)
+        (s0 * ratio.powf(frac), params.q)
     });
+}
+
+struct DelayAutomationParams<'a> {
+    delay_beats: f32,
+    feedback: f32,
+    mix: f32,
+    fb_lane: Option<&'a PreparedLane>,
+    mix_lane: Option<&'a PreparedLane>,
+}
+
+fn apply_stereo_delay_automated(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    sec_per_beat: f32,
+    params: DelayAutomationParams<'_>,
+) {
+    let delay_samples = (params.delay_beats.max(0.01) * sec_per_beat * sample_rate as f32)
+        .round()
+        .max(1.0) as usize;
+    let mut buf_l = vec![0.0_f32; delay_samples];
+    let mut buf_r = vec![0.0_f32; delay_samples];
+    let mut idx = 0usize;
+
+    let sr = sample_rate.max(1) as f32;
+    let spb = sec_per_beat.max(1e-6);
+    let mut fb_sm = ParamSmoother::new(
+        params
+            .fb_lane
+            .map_or(params.feedback, |l| l.value_at(0.0))
+            .clamp(0.0, 0.92),
+        sample_rate,
+    );
+    let mut wet_sm = ParamSmoother::new(
+        params
+            .mix_lane
+            .map_or(params.mix, |l| l.value_at(0.0))
+            .clamp(0.0, 1.0),
+        sample_rate,
+    );
+
+    for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+        let beat = (i as f32 / sr) / spb;
+        let fb = fb_sm.step(
+            params
+                .fb_lane
+                .map_or(params.feedback, |ln| ln.value_at(beat))
+                .clamp(0.0, 0.92),
+        );
+        let wet = wet_sm.step(
+            params
+                .mix_lane
+                .map_or(params.mix, |ln| ln.value_at(beat))
+                .clamp(0.0, 1.0),
+        );
+        let dry = 1.0 - wet;
+
+        let in_l = *l;
+        let in_r = *r;
+        let del_l = buf_l[idx];
+        let del_r = buf_r[idx];
+
+        buf_l[idx] = in_l + del_r * fb;
+        buf_r[idx] = in_r * 0.7 + del_l * fb;
+        idx = (idx + 1) % delay_samples;
+
+        *l = in_l * dry + del_l * wet;
+        *r = in_r * dry + del_r * wet;
+    }
 }
 
 fn apply_stereo_delay(
@@ -1760,9 +1969,106 @@ fn apply_schroeder_reverb(
     process_schroeder_channel(right, sr_scale, 23, feedback, damp1, damp2, wet);
 }
 
-struct DynamicsParams {
+struct ReverbAutomationParams<'a> {
+    room_size: f32,
+    damping: f32,
+    mix: f32,
+    room_lane: Option<&'a PreparedLane>,
+    damp_lane: Option<&'a PreparedLane>,
+    mix_lane: Option<&'a PreparedLane>,
+}
+
+fn apply_schroeder_reverb_automated(
+    left: &mut [f32],
+    right: &mut [f32],
+    sample_rate: u32,
+    sec_per_beat: f32,
+    params: ReverbAutomationParams<'_>,
+) {
+    let sr_scale = sample_rate.max(1) as f32 / 44100.0;
+    let sr = sample_rate.max(1) as f32;
+    let spb = sec_per_beat.max(1e-6);
+
+    let process_ch = |samples: &mut [f32], spread: usize| {
+        let mut combs = [
+            CombFilter::new(((1116.0 * sr_scale) as usize) + spread),
+            CombFilter::new(((1188.0 * sr_scale) as usize) + spread),
+            CombFilter::new(((1277.0 * sr_scale) as usize) + spread),
+            CombFilter::new(((1356.0 * sr_scale) as usize) + spread),
+        ];
+        let mut allpasses = [
+            AllpassFilter::new(((556.0 * sr_scale) as usize) + spread),
+            AllpassFilter::new(((441.0 * sr_scale) as usize) + spread),
+        ];
+        let mut room_sm = ParamSmoother::new(
+            params
+                .room_lane
+                .map_or(params.room_size, |l| l.value_at(0.0))
+                .clamp(0.0, 0.98),
+            sample_rate,
+        );
+        let mut damp_sm = ParamSmoother::new(
+            params
+                .damp_lane
+                .map_or(params.damping, |l| l.value_at(0.0))
+                .clamp(0.0, 1.0),
+            sample_rate,
+        );
+        let mut wet_sm = ParamSmoother::new(
+            params
+                .mix_lane
+                .map_or(params.mix, |l| l.value_at(0.0))
+                .clamp(0.0, 1.0),
+            sample_rate,
+        );
+
+        for (i, s) in samples.iter_mut().enumerate() {
+            let beat = (i as f32 / sr) / spb;
+            let rs = room_sm.step(
+                params
+                    .room_lane
+                    .map_or(params.room_size, |l| l.value_at(beat))
+                    .clamp(0.0, 0.98),
+            );
+            let dp = damp_sm.step(
+                params
+                    .damp_lane
+                    .map_or(params.damping, |l| l.value_at(beat))
+                    .clamp(0.0, 1.0),
+            );
+            let wet = wet_sm.step(
+                params
+                    .mix_lane
+                    .map_or(params.mix, |l| l.value_at(beat))
+                    .clamp(0.0, 1.0),
+            );
+            let feedback = 0.70 + rs * 0.26;
+            let damp1 = dp * 0.45;
+            let damp2 = 1.0 - damp1;
+            let dry = 1.0 - wet;
+
+            let inp = *s;
+            let scaled = inp * 0.15;
+            let mut acc = 0.0_f32;
+            for c in &mut combs {
+                acc += c.process(scaled, feedback, damp1, damp2);
+            }
+            for ap in &mut allpasses {
+                acc = ap.process(acc);
+            }
+            *s = inp * dry + acc * wet;
+        }
+    };
+
+    process_ch(left, 0);
+    process_ch(right, 23);
+}
+
+struct DynamicsParams<'a> {
     threshold_db: f32,
     slope: f32,
+    slope_lane: Option<&'a PreparedLane>,
+    sec_per_beat: f32,
     attack_sec: f32,
     release_sec: f32,
     makeup_db: f32,
@@ -1773,11 +2079,13 @@ fn apply_envelope_dynamics(
     right: &mut [f32],
     detector_signal: Option<&[f32]>,
     sample_rate: u32,
-    params: DynamicsParams,
+    params: DynamicsParams<'_>,
 ) {
     let atk_coeff = (-1.0 / (params.attack_sec.max(0.0005) * sample_rate as f32)).exp();
     let rel_coeff = (-1.0 / (params.release_sec.max(0.005) * sample_rate as f32)).exp();
     let mut env = 0.0_f32;
+    let sr = sample_rate.max(1) as f32;
+    let spb = params.sec_per_beat.max(1e-6);
 
     for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
         let det = match detector_signal {
@@ -1787,9 +2095,13 @@ fn apply_envelope_dynamics(
         let coeff = if det > env { atk_coeff } else { rel_coeff };
         env = coeff * env + (1.0 - coeff) * det;
 
+        let slope = match params.slope_lane {
+            Some(lane) => lane.value_at((i as f32 / sr) / spb).clamp(0.0, 1.0),
+            None => params.slope,
+        };
         let env_db = 20.0 * env.max(1e-6).log10();
         let excess_db = (env_db - params.threshold_db).max(0.0);
-        let gain_db = -excess_db * params.slope + params.makeup_db;
+        let gain_db = -excess_db * slope + params.makeup_db;
         let gain = 10.0_f32.powf(gain_db / 20.0);
         *l *= gain;
         *r *= gain;
@@ -1899,6 +2211,30 @@ fn apply_shaper_channel(samples: &mut [f32], drive: Option<(f32, f32)>) {
     samples.copy_from_slice(&down[..samples.len()]);
 }
 
+fn apply_shaper_channel_automated(
+    samples: &mut [f32],
+    sample_rate: u32,
+    sec_per_beat: f32,
+    drive_lane: &PreparedLane,
+) {
+    if samples.is_empty() {
+        return;
+    }
+    let mut up = upsample_2x(samples);
+    let sr2 = sample_rate.max(1) as f32 * 2.0;
+    let spb = sec_per_beat.max(1e-6);
+    let mut drive_sm =
+        ParamSmoother::new(drive_lane.value_at(0.0).clamp(0.1, 20.0), sample_rate * 2);
+    for (i, v) in up.iter_mut().enumerate() {
+        let beat = (i as f32 / sr2) / spb;
+        let d = drive_sm.step(drive_lane.value_at(beat).clamp(0.1, 20.0));
+        let norm = d.tanh().max(1e-4);
+        *v = (*v * d).tanh() / norm;
+    }
+    let down = downsample_2x::<16>(&up);
+    samples.copy_from_slice(&down[..samples.len()]);
+}
+
 /// Deterministic 2x oversampled saturation applied to a mono buffer (exposed for quality gates).
 pub fn saturate_buffer_oversampled(input: &[f32], drive: f32) -> Vec<f32> {
     let mut out = input.to_vec();
@@ -1915,15 +2251,33 @@ fn apply_stereo_fx(
     sample_rate: u32,
     sec_per_beat: f32,
     sidechain_refs: &HashMap<String, Vec<f32>>,
+    automation: &NodeAutomation,
 ) {
-    for fx in fx_list {
+    let sr = sample_rate.max(1) as f32;
+    let spb = sec_per_beat.max(1e-6);
+    let nyquist_cap = sample_rate.max(1) as f32 * 0.45;
+
+    for (fx_idx, fx) in fx_list.iter().enumerate() {
+        let has_auto = automation.has_fx_automation(fx_idx);
         match fx {
             FxConfig::Convolve {
                 ir_path,
                 mix,
                 gain_db,
             } => {
-                apply_convolution_fx(left, right, ir_path, *mix, *gain_db, sample_rate);
+                apply_convolution_fx(
+                    left,
+                    right,
+                    ConvolveParams {
+                        ir_path,
+                        mix: *mix,
+                        gain_db: *gain_db,
+                        sample_rate,
+                        sec_per_beat,
+                        mix_lane: automation.fx_lane(fx_idx, FxAutomationParam::Mix),
+                        gain_lane: automation.fx_lane(fx_idx, FxAutomationParam::GainDb),
+                    },
+                );
             }
             FxConfig::Eq { bands } => {
                 if bands.len() > 8 {
@@ -1937,24 +2291,61 @@ fn apply_stereo_fx(
                 }
             }
             FxConfig::Gain { gain_db } => {
-                let linear_gain = 10.0_f32.powf(*gain_db / 20.0);
-                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-                    *l *= linear_gain;
-                    *r *= linear_gain;
+                if let Some(lane) = automation.fx_lane(fx_idx, FxAutomationParam::GainDb) {
+                    let mut db_sm =
+                        ParamSmoother::new(lane.value_at(0.0).clamp(-60.0, 36.0), sample_rate);
+                    for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                        let g_db =
+                            db_sm.step(lane.value_at((i as f32 / sr) / spb).clamp(-60.0, 36.0));
+                        let g = 10.0_f32.powf(g_db / 20.0);
+                        *l *= g;
+                        *r *= g;
+                    }
+                } else {
+                    let linear_gain = 10.0_f32.powf(*gain_db / 20.0);
+                    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                        *l *= linear_gain;
+                        *r *= linear_gain;
+                    }
                 }
             }
             FxConfig::Pan { pan } => {
-                let pan_norm = pan.clamp(-1.0, 1.0);
-                let theta = (pan_norm + 1.0) * (PI / 4.0);
-                let left_gain = theta.cos() * SQRT_2;
-                let right_gain = theta.sin() * SQRT_2;
-                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-                    *l *= left_gain;
-                    *r *= right_gain;
+                if let Some(lane) = automation.fx_lane(fx_idx, FxAutomationParam::Pan) {
+                    let mut pan_sm =
+                        ParamSmoother::new(lane.value_at(0.0).clamp(-1.0, 1.0), sample_rate);
+                    for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                        let p = pan_sm.step(lane.value_at((i as f32 / sr) / spb).clamp(-1.0, 1.0));
+                        let (gl, gr) = channel_pan_gains(p);
+                        *l *= gl;
+                        *r *= gr;
+                    }
+                } else {
+                    let (left_gain, right_gain) = channel_pan_gains(*pan);
+                    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                        *l *= left_gain;
+                        *r *= right_gain;
+                    }
                 }
             }
             FxConfig::LowPass { cutoff_hz, q } => {
-                if let Some(q_val) = q {
+                if has_auto {
+                    let c_lane = automation.fx_lane(fx_idx, FxAutomationParam::CutoffHz);
+                    let q_lane = automation.fx_lane(fx_idx, FxAutomationParam::Q);
+                    let base_q = q.unwrap_or(0.707_106_77);
+                    apply_time_varying_biquad(
+                        left,
+                        right,
+                        sample_rate,
+                        FilterSweepMode::LowPass,
+                        32,
+                        |i| {
+                            let beat = (i as f32 / sr) / spb;
+                            let c = c_lane.map_or(*cutoff_hz, |l| l.value_at(beat));
+                            let qv = q_lane.map_or(base_q, |l| l.value_at(beat));
+                            (c.clamp(20.0, nyquist_cap), qv.clamp(0.1, 20.0))
+                        },
+                    );
+                } else if let Some(q_val) = q {
                     apply_biquad_filter(
                         left,
                         right,
@@ -1982,7 +2373,24 @@ fn apply_stereo_fx(
                 }
             }
             FxConfig::HighPass { cutoff_hz, q } => {
-                if let Some(q_val) = q {
+                if has_auto {
+                    let c_lane = automation.fx_lane(fx_idx, FxAutomationParam::CutoffHz);
+                    let q_lane = automation.fx_lane(fx_idx, FxAutomationParam::Q);
+                    let base_q = q.unwrap_or(0.707_106_77);
+                    apply_time_varying_biquad(
+                        left,
+                        right,
+                        sample_rate,
+                        FilterSweepMode::HighPass,
+                        32,
+                        |i| {
+                            let beat = (i as f32 / sr) / spb;
+                            let c = c_lane.map_or(*cutoff_hz, |l| l.value_at(beat));
+                            let qv = q_lane.map_or(base_q, |l| l.value_at(beat));
+                            (c.clamp(20.0, nyquist_cap), qv.clamp(0.1, 20.0))
+                        },
+                    );
+                } else if let Some(q_val) = q {
                     apply_biquad_filter(
                         left,
                         right,
@@ -2016,10 +2424,15 @@ fn apply_stereo_fx(
                 }
             }
             FxConfig::Saturate { drive } => {
-                let d = drive.clamp(0.1, 20.0);
-                let norm = d.tanh().max(1e-4);
-                apply_shaper_channel(left, Some((d, norm)));
-                apply_shaper_channel(right, Some((d, norm)));
+                if let Some(lane) = automation.fx_lane(fx_idx, FxAutomationParam::Drive) {
+                    apply_shaper_channel_automated(left, sample_rate, sec_per_beat, lane);
+                    apply_shaper_channel_automated(right, sample_rate, sec_per_beat, lane);
+                } else {
+                    let d = drive.clamp(0.1, 20.0);
+                    let norm = d.tanh().max(1e-4);
+                    apply_shaper_channel(left, Some((d, norm)));
+                    apply_shaper_channel(right, Some((d, norm)));
+                }
             }
             FxConfig::SoftClip => {
                 apply_shaper_channel(left, None);
@@ -2030,22 +2443,55 @@ fn apply_stereo_fx(
                 feedback,
                 mix,
             } => {
-                apply_stereo_delay(
-                    left,
-                    right,
-                    sample_rate,
-                    sec_per_beat,
-                    *delay_beats,
-                    *feedback,
-                    *mix,
-                );
+                if has_auto {
+                    apply_stereo_delay_automated(
+                        left,
+                        right,
+                        sample_rate,
+                        sec_per_beat,
+                        DelayAutomationParams {
+                            delay_beats: *delay_beats,
+                            feedback: *feedback,
+                            mix: *mix,
+                            fb_lane: automation.fx_lane(fx_idx, FxAutomationParam::Feedback),
+                            mix_lane: automation.fx_lane(fx_idx, FxAutomationParam::Mix),
+                        },
+                    );
+                } else {
+                    apply_stereo_delay(
+                        left,
+                        right,
+                        sample_rate,
+                        sec_per_beat,
+                        *delay_beats,
+                        *feedback,
+                        *mix,
+                    );
+                }
             }
             FxConfig::Reverb {
                 room_size,
                 damping,
                 mix,
             } => {
-                apply_schroeder_reverb(left, right, sample_rate, *room_size, *damping, *mix);
+                if has_auto {
+                    apply_schroeder_reverb_automated(
+                        left,
+                        right,
+                        sample_rate,
+                        sec_per_beat,
+                        ReverbAutomationParams {
+                            room_size: *room_size,
+                            damping: *damping,
+                            mix: *mix,
+                            room_lane: automation.fx_lane(fx_idx, FxAutomationParam::RoomSize),
+                            damp_lane: automation.fx_lane(fx_idx, FxAutomationParam::Damping),
+                            mix_lane: automation.fx_lane(fx_idx, FxAutomationParam::Mix),
+                        },
+                    );
+                } else {
+                    apply_schroeder_reverb(left, right, sample_rate, *room_size, *damping, *mix);
+                }
             }
             FxConfig::Sidechain {
                 source_track,
@@ -2063,6 +2509,8 @@ fn apply_stereo_fx(
                         DynamicsParams {
                             threshold_db: *threshold_db,
                             slope: amount.clamp(0.0, 1.0),
+                            slope_lane: automation.fx_lane(fx_idx, FxAutomationParam::Mix),
+                            sec_per_beat,
                             attack_sec: *attack_sec,
                             release_sec: *release_sec,
                             makeup_db: 0.0,
@@ -2091,6 +2539,8 @@ fn apply_stereo_fx(
                     DynamicsParams {
                         threshold_db: *threshold_db,
                         slope,
+                        slope_lane: None,
+                        sec_per_beat,
                         attack_sec: *attack_sec,
                         release_sec: *release_sec,
                         makeup_db: *makeup_db,
@@ -2098,23 +2548,53 @@ fn apply_stereo_fx(
                 );
             }
             FxConfig::StereoWidth { width } => {
-                let w = width.clamp(0.0, 3.0);
-                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-                    let mid = (*l + *r) * 0.5;
-                    let side = (*l - *r) * 0.5 * w;
-                    *l = mid + side;
-                    *r = mid - side;
+                if let Some(lane) = automation.fx_lane(fx_idx, FxAutomationParam::Width) {
+                    let mut w_sm =
+                        ParamSmoother::new(lane.value_at(0.0).clamp(0.0, 3.0), sample_rate);
+                    for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                        let w = w_sm.step(lane.value_at((i as f32 / sr) / spb).clamp(0.0, 3.0));
+                        let mid = (*l + *r) * 0.5;
+                        let side = (*l - *r) * 0.5 * w;
+                        *l = mid + side;
+                        *r = mid - side;
+                    }
+                } else {
+                    let w = width.clamp(0.0, 3.0);
+                    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                        let mid = (*l + *r) * 0.5;
+                        let side = (*l - *r) * 0.5 * w;
+                        *l = mid + side;
+                        *r = mid - side;
+                    }
                 }
             }
             FxConfig::BandPass { cutoff_hz, q } => {
-                apply_biquad_filter(
-                    left,
-                    right,
-                    sample_rate,
-                    *cutoff_hz,
-                    *q,
-                    FilterSweepMode::BandPass,
-                );
+                if has_auto {
+                    let c_lane = automation.fx_lane(fx_idx, FxAutomationParam::CutoffHz);
+                    let q_lane = automation.fx_lane(fx_idx, FxAutomationParam::Q);
+                    apply_time_varying_biquad(
+                        left,
+                        right,
+                        sample_rate,
+                        FilterSweepMode::BandPass,
+                        32,
+                        |i| {
+                            let beat = (i as f32 / sr) / spb;
+                            let c = c_lane.map_or(*cutoff_hz, |l| l.value_at(beat));
+                            let qv = q_lane.map_or(*q, |l| l.value_at(beat));
+                            (c.clamp(20.0, nyquist_cap), qv.clamp(0.1, 20.0))
+                        },
+                    );
+                } else {
+                    apply_biquad_filter(
+                        left,
+                        right,
+                        sample_rate,
+                        *cutoff_hz,
+                        *q,
+                        FilterSweepMode::BandPass,
+                    );
+                }
             }
             FxConfig::FilterSweep {
                 start_hz,

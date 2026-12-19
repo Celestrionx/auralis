@@ -5,6 +5,10 @@ fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationCurve {
@@ -26,12 +30,50 @@ fn is_post_fader_send(tap: &SendTap) -> bool {
     matches!(tap, SendTap::PostFader)
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum FxAutomationParam {
+    CutoffHz,
+    Q,
+    Mix,
+    Feedback,
+    RoomSize,
+    Damping,
+    Drive,
+    Width,
+    GainDb,
+    Pan,
+}
+
+impl FxAutomationParam {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FxAutomationParam::CutoffHz => "cutoff_hz",
+            FxAutomationParam::Q => "q",
+            FxAutomationParam::Mix => "mix",
+            FxAutomationParam::Feedback => "feedback",
+            FxAutomationParam::RoomSize => "room_size",
+            FxAutomationParam::Damping => "damping",
+            FxAutomationParam::Drive => "drive",
+            FxAutomationParam::Width => "width",
+            FxAutomationParam::GainDb => "gain_db",
+            FxAutomationParam::Pan => "pan",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AutomationTarget {
     GainDb,
     Pan,
-    Send { bus: String },
+    Send {
+        bus: String,
+    },
+    FxParam {
+        fx_index: usize,
+        param: FxAutomationParam,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -71,6 +113,8 @@ pub struct Song {
     pub master_target_rms_db: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail_trim: Option<TailTrimConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_output: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<Bus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -92,6 +136,7 @@ impl Default for Song {
             master_target_lufs: None,
             master_target_rms_db: None,
             tail_trim: None,
+            master_output: None,
             buses: Vec::new(),
             patterns: BTreeMap::new(),
             tracks: Vec::new(),
@@ -164,6 +209,10 @@ pub struct Track {
     pub fx: Vec<FxConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mute: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub solo: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub gain_db: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -187,6 +236,10 @@ pub struct Bus {
     pub sends: Vec<Send>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mute: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub solo: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub gain_db: f32,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -752,6 +805,37 @@ pub enum FxConfig {
         #[serde(default)]
         gain_db: f32,
     },
+}
+
+impl FxConfig {
+    /// Returns true if `param` can be automated smoothly on this FX stage.
+    pub fn supports_automation_param(&self, param: FxAutomationParam) -> bool {
+        match self {
+            FxConfig::Gain { .. } => param == FxAutomationParam::GainDb,
+            FxConfig::Pan { .. } => param == FxAutomationParam::Pan,
+            FxConfig::LowPass { .. } | FxConfig::HighPass { .. } | FxConfig::BandPass { .. } => {
+                matches!(param, FxAutomationParam::CutoffHz | FxAutomationParam::Q)
+            }
+            FxConfig::Saturate { .. } => param == FxAutomationParam::Drive,
+            FxConfig::Convolve { .. } => {
+                matches!(param, FxAutomationParam::Mix | FxAutomationParam::GainDb)
+            }
+            FxConfig::Delay { .. } => {
+                matches!(param, FxAutomationParam::Mix | FxAutomationParam::Feedback)
+            }
+            FxConfig::Reverb { .. } => matches!(
+                param,
+                FxAutomationParam::Mix | FxAutomationParam::RoomSize | FxAutomationParam::Damping
+            ),
+            FxConfig::Sidechain { .. } => param == FxAutomationParam::Mix,
+            FxConfig::StereoWidth { .. } => param == FxAutomationParam::Width,
+            FxConfig::Eq { .. }
+            | FxConfig::SoftClip
+            | FxConfig::Compressor { .. }
+            | FxConfig::FilterSweep { .. }
+            | FxConfig::Limiter { .. } => false,
+        }
+    }
 }
 
 fn default_limiter_ceiling_dbtp() -> f32 {

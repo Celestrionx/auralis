@@ -15,9 +15,9 @@ pub use graph::{
 };
 pub use model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Clip, DrumKitPreset,
-    DrumVoice, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig, GlideMode, InstrumentConfig,
-    LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone, SendTap, Song,
-    SynthTimbre, TailTrimConfig, Track, UnisonConfig, Waveform,
+    DrumVoice, FilterEnvelope, FilterSweepMode, FmConfig, FxAutomationParam, FxConfig, GlideMode,
+    InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, SampleZone,
+    SendTap, Song, SynthTimbre, TailTrimConfig, Track, UnisonConfig, Waveform,
 };
 pub use prelint::{
     Archetype, AuditSeverity, ManifestAudit, PreLintFinding, analyze_manifest,

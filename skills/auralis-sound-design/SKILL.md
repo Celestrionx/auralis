@@ -19,7 +19,7 @@ A raw `Waveform::Sine` or `Square` with default `Adsr` and empty `fx` sounds lik
 - **IR `Convolve`**: Use `FxConfig::Convolve { ir_path, mix, gain_db }` for amp/cab modeling or natural room/hall impulse responses.
 
 ## 3. Mix Carving, Buses & Mastering
-1. **Parametric `Eq` & Buses**: Carve conflicting mids with 8-band `Eq` (`low_shelf`, `peak`, `high_shelf`); route groups/reverbs/parallel drum crush through `Song.buses` (`post_fader` / `pre_fader` sends + `output` submix DAG).
+1. **Parametric `Eq` & Buses**: Carve conflicting mids with 8-band `Eq` (`low_shelf`, `peak`, `high_shelf`); route groups/reverbs/parallel drum crush through `Song.buses` (`post_fader` / `pre_fader` sends + `output` / `master_output` submix DAG, plus `mute`/`solo` isolation) and automate `fx_param` smoothly (`cutoff_hz`, `q`, `mix`, `feedback`, `room_size`, `damping`, `drive`, `width`, `gain_db`, `pan`).
 2. **Kick-to-Bass / Pad Clarity**: Add `Sidechain { source_track: "kick", amount: 0.45..0.75, threshold_db: -24.0, attack_sec: 0.005, release_sec: 0.14 }` on bass and pads.
 3. **Stereo Panorama**: Distribute mid/high tracks across `-0.6..+0.6` via channel-strip `pan`, `AutomationLane`, or `unison.stereo_spread`; keep kick and sub centered.
 4. **Mastering & Loudness**: For `>= 3` tracks, configure `master_fx` with glue `Compressor` + `Limiter { ceiling_dbtp: -1.0 }` and optionally set `master_target_lufs` (`-14.0` streaming, `-9.0` club, `-18.0` OST).

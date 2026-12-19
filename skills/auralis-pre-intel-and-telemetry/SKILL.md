@@ -22,7 +22,7 @@ Run static analysis in `<1 ms` before DSP synthesis. Resolve all findings:
 - `CENTER_STACKED_MIX` *(Warning)*: Add `Pan`, `StereoWidth`, `Delay`/`Reverb`, `unison.stereo_spread`, or panned `DrumKit` voices.
 - `UNCARVED_LOW_END` *(Warning)*: Apply `HighPass` (`>= 120 Hz`) or `Sidechain` when multiple melodic tracks share notes `< MIDI 55`.
 - `MISSING_MASTER_DYNAMICS` *(Warning)*: Add `Limiter`, `SoftClip`, or `Compressor` to `master_fx`.
-- `UNKNOWN_ROUTING_TARGET` / `UNKNOWN_SEND_BUS` / `UNKNOWN_AUTOMATION_TARGET` *(Warning)*: Fix mismatched bus IDs in `output`, `sends`, or `automation`.
+- `UNKNOWN_ROUTING_TARGET` / `UNKNOWN_SEND_BUS` / `UNKNOWN_AUTOMATION_TARGET` / `ALL_TRACKS_MUTED` *(Warning)*: Fix mismatched bus IDs (`output`, `master_output`, `sends`), invalid `fx_index`/`param` automation lanes, or all-muted track configurations.
 
 ## Gate 2 — Post-Render Telemetry (`auralis_compile_audio` / `auralis_eval_wav`)
 Inspect the returned BS.1770-4 loudness (`integrated_lufs`, `short_term_max_lufs`, `momentary_max_lufs`, `lra_lu`), 4× `true_peak_dbtp`, and diagnostics until clear:

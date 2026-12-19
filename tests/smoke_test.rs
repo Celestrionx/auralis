@@ -7,8 +7,8 @@ use auralis::mcp::handle_mcp_request;
 use auralis::model::{
     Adsr, AutomationCurve, AutomationLane, AutomationPoint, AutomationTarget, Bus, Clip,
     DrumKitPreset, DrumVoice, EqBand, EqBandKind, FilterEnvelope, FilterSweepMode, FmConfig,
-    FxConfig, GlideMode, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern,
-    PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, TailTrimConfig, Track,
+    FxAutomationParam, FxConfig, GlideMode, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent,
+    Pattern, PitchEnvelope, SampleZone, Send, SendTap, Song, SynthTimbre, TailTrimConfig, Track,
     UnisonConfig, Waveform,
 };
 use auralis::prelint::{Archetype, analyze_manifest, build_archetype_song, parse_archetype};
@@ -35,6 +35,7 @@ fn test_manifest_roundtrip() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 140.0,
         time_signature: (3, 4),
@@ -47,6 +48,8 @@ fn test_manifest_roundtrip() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -99,6 +102,7 @@ fn test_soundfont_manifest_roundtrip_and_fallback() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -108,6 +112,8 @@ fn test_soundfont_manifest_roundtrip_and_fallback() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -153,6 +159,7 @@ fn test_real_soundfont_synthesis() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 100.0,
         time_signature: (4, 4),
@@ -162,6 +169,8 @@ fn test_real_soundfont_synthesis() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -208,6 +217,7 @@ fn test_percussion_synthesis() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -218,6 +228,8 @@ fn test_percussion_synthesis() {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -253,6 +265,8 @@ fn test_percussion_synthesis() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -312,6 +326,7 @@ fn test_stereo_panning_and_chords() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -322,6 +337,8 @@ fn test_stereo_panning_and_chords() {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -355,6 +372,8 @@ fn test_stereo_panning_and_chords() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -410,6 +429,7 @@ fn test_seamless_loop_metadata_export_and_read() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -422,6 +442,8 @@ fn test_seamless_loop_metadata_export_and_read() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -485,6 +507,7 @@ fn test_portamento_glide_and_phase_continuity() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -494,6 +517,8 @@ fn test_portamento_glide_and_phase_continuity() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -552,6 +577,7 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -561,6 +587,8 @@ fn test_resonant_biquad_saturation_and_master_softclip() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -616,6 +644,7 @@ fn test_tempo_delay_and_schroeder_reverb_spatial() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -625,6 +654,8 @@ fn test_tempo_delay_and_schroeder_reverb_spatial() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -745,10 +776,13 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 130.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -778,11 +812,14 @@ fn test_pattern_clip_bit_identical_pcm_parity() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 130.0,
         patterns,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -829,6 +866,8 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
 
     let track = Track {
         output: None,
+        mute: false,
+        solo: false,
         gain_db: 0.0,
         pan: 0.0,
         automation: Vec::new(),
@@ -871,6 +910,7 @@ fn test_pattern_clip_transpose_velocity_and_roundtrip() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         patterns,
         tracks: vec![track],
@@ -890,9 +930,12 @@ fn test_pattern_missing_graceful_fallback() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -998,6 +1041,7 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1006,6 +1050,8 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
         }),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1072,6 +1118,8 @@ fn test_mcp_tools_list_inspect_soundfont_and_eval_wav() {
 fn test_sidechain_ducking_attenuation() {
     let pad_track = Track {
         output: None,
+        mute: false,
+        solo: false,
         gain_db: 0.0,
         pan: 0.0,
         automation: Vec::new(),
@@ -1114,6 +1162,8 @@ fn test_sidechain_ducking_attenuation() {
 
     let kick_track = Track {
         output: None,
+        mute: false,
+        solo: false,
         gain_db: 0.0,
         pan: 0.0,
         automation: Vec::new(),
@@ -1152,6 +1202,7 @@ fn test_sidechain_ducking_attenuation() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![dry_pad],
@@ -1164,6 +1215,7 @@ fn test_sidechain_ducking_attenuation() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![kick_track, pad_track],
@@ -1194,11 +1246,14 @@ fn test_sidechain_ducking_attenuation() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1231,6 +1286,8 @@ fn test_sidechain_ducking_attenuation() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1282,11 +1339,14 @@ fn test_compressor_and_stereo_width_mid_side() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1314,6 +1374,8 @@ fn test_compressor_and_stereo_width_mid_side() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1429,6 +1491,7 @@ fn test_compile_stems_parity_and_loop_markers() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1438,6 +1501,8 @@ fn test_compile_stems_parity_and_loop_markers() {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1465,6 +1530,8 @@ fn test_compile_stems_parity_and_loop_markers() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1528,6 +1595,7 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -1536,6 +1604,8 @@ fn test_export_ogg_with_loop_tags_if_ffmpeg_available() {
         }),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1586,11 +1656,14 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1625,6 +1698,8 @@ fn test_synth_unison_lfo_and_fm_synthesis() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1694,10 +1769,13 @@ fn test_soundfont_pitch_bend_and_cc64_sustain() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1749,10 +1827,13 @@ fn test_bandpass_and_filter_sweep() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1827,10 +1908,13 @@ fn test_per_note_filter_envelope_pluck() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1895,10 +1979,13 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1936,10 +2023,13 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -1983,10 +2073,13 @@ fn test_wav_sample_instrument_roundtrip_fallback_and_pitch_shift() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2053,6 +2146,7 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         loop_points: Some(LoopPoints {
@@ -2062,6 +2156,8 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -2074,6 +2170,8 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -2086,6 +2184,8 @@ fn test_prelint_catches_generic_slop_and_passes_archetypes() {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -2305,10 +2405,13 @@ fn test_portable_asset_resolution_and_missing_asset_lint() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2385,11 +2488,14 @@ fn test_bandlimited_oscillator_alias_suppression() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 60.0,
         sample_rate: Some(44100),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2563,11 +2669,14 @@ fn test_velocity_and_keytrack_filter_modulation() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         sample_rate: Some(44100),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2638,12 +2747,15 @@ fn test_quality_floor_determinism_bit_parity() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 132.0,
         sample_rate: Some(44100),
         master_fx: vec![FxConfig::SoftClip],
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2719,6 +2831,7 @@ fn make_tone_song(
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -2728,6 +2841,8 @@ fn make_tone_song(
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2897,6 +3012,8 @@ fn test_send_return_sum_post_fader_and_zero_amount() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2925,6 +3042,8 @@ fn test_send_return_sum_post_fader_and_zero_amount() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2955,6 +3074,8 @@ fn test_send_return_sum_post_fader_and_zero_amount() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -2992,6 +3113,8 @@ fn test_bus_parallel_compression_and_spatial_tail() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -3040,6 +3163,8 @@ fn test_bus_parallel_compression_and_spatial_tail() {
             vec![Bus {
                 sends: Vec::new(),
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -3088,6 +3213,8 @@ fn test_bus_edge_cases_duplicate_unknown_and_dry_stems() {
             Bus {
                 sends: Vec::new(),
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -3097,6 +3224,8 @@ fn test_bus_edge_cases_duplicate_unknown_and_dry_stems() {
             Bus {
                 sends: Vec::new(),
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -3126,6 +3255,8 @@ fn test_bus_edge_cases_duplicate_unknown_and_dry_stems() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -3195,6 +3326,8 @@ fn test_bus_eq_determinism_and_manifest_compatibility() {
             Bus {
                 sends: Vec::new(),
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -3208,6 +3341,8 @@ fn test_bus_eq_determinism_and_manifest_compatibility() {
             Bus {
                 sends: Vec::new(),
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -3351,6 +3486,8 @@ fn test_convolution_impulse_mix_gain_and_bus() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -3501,6 +3638,8 @@ fn test_convolution_missing_ir_bypass_serde_and_determinism() {
         vec![Bus {
             sends: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -3536,6 +3675,7 @@ fn sampler_song(zones: Vec<SampleZone>, events: Vec<NoteEvent>) -> Song {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -3545,6 +3685,8 @@ fn sampler_song(zones: Vec<SampleZone>, events: Vec<NoteEvent>) -> Song {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -3637,6 +3779,7 @@ fn test_sampler_single_zone_matches_sample_and_serde_defaults() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         tempo: 120.0,
         time_signature: (4, 4),
         sample_rate: Some(44100),
@@ -3646,6 +3789,8 @@ fn test_sampler_single_zone_matches_sample_and_serde_defaults() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -4108,6 +4253,8 @@ fn neutral_bus(id: &str) -> Bus {
         fx: Vec::new(),
         sends: Vec::new(),
         output: None,
+        mute: false,
+        solo: false,
         gain_db: 0.0,
         pan: 0.0,
         automation: Vec::new(),
@@ -4898,6 +5045,8 @@ fn test_drum_kit_presets_choke_groups_and_prelint() {
             instrument: InstrumentConfig::DrumKit { kit, voices },
             fx: Vec::new(),
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -5201,6 +5350,7 @@ fn test_stem_telemetry_catches_masked_clipping() {
         master_target_lufs: Some(-18.0),
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 120.0,
         time_signature: (4, 4),
@@ -5215,6 +5365,8 @@ fn test_stem_telemetry_catches_masked_clipping() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 6.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -5308,6 +5460,7 @@ fn test_tail_glide_mode_vs_onset_glide() {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo: 60.0, // 1 beat = 1.0 sec
         time_signature: (4, 4),
@@ -5317,6 +5470,8 @@ fn test_tail_glide_mode_vs_onset_glide() {
         patterns: BTreeMap::new(),
         tracks: vec![Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -5402,6 +5557,8 @@ fn test_layered_lead_recipes_and_synth_sf_lint() {
         let mut song = build_archetype_song(Archetype::Orchestral, None);
         song.tracks.push(Track {
             output: None,
+            mute: false,
+            solo: false,
             gain_db: 0.0,
             pan: 0.0,
             automation: Vec::new(),
@@ -5824,4 +5981,411 @@ fn test_master_target_rms_db_and_sfx_recipe_via_mcp() {
         "expected MCP target_rms_db near -18 dBFS, got {mcp_rms}"
     );
     let _ = std::fs::remove_file(&out_wav);
+}
+
+#[test]
+fn test_fx_param_automation_stateful_effects_and_bit_parity() {
+    let base_saw_song = |fx: Vec<FxConfig>, automation: Vec<AutomationLane>| Song {
+        tempo: 120.0,
+        time_signature: (4, 4),
+        tracks: vec![Track {
+            id: "lead".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sawtooth,
+                adsr: Adsr {
+                    attack_sec: 0.005,
+                    decay_sec: 0.05,
+                    sustain_level: 0.9,
+                    release_sec: 0.05,
+                },
+                timbre: None,
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx,
+            output: None,
+            mute: false,
+            solo: false,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation,
+            sends: Vec::new(),
+            clips: Vec::new(),
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 4.0,
+                midi_note: 48,
+                velocity: 0.9,
+                ..Default::default()
+            }],
+        }],
+        ..Default::default()
+    };
+
+    // 1. LowPass cutoff_hz automation brightens beat 2..4 vs static 250 Hz
+    let static_lp = compile_song(&base_saw_song(
+        vec![FxConfig::LowPass {
+            cutoff_hz: 250.0,
+            q: Some(1.2),
+        }],
+        Vec::new(),
+    ));
+    let swept_lp = compile_song(&base_saw_song(
+        vec![FxConfig::LowPass {
+            cutoff_hz: 250.0,
+            q: Some(1.2),
+        }],
+        vec![AutomationLane {
+            target: AutomationTarget::FxParam {
+                fx_index: 0,
+                param: FxAutomationParam::CutoffHz,
+            },
+            points: vec![
+                AutomationPoint {
+                    beat: 0.0,
+                    value: 250.0,
+                    curve: AutomationCurve::Linear,
+                },
+                AutomationPoint {
+                    beat: 3.0,
+                    value: 4800.0,
+                    curve: AutomationCurve::Linear,
+                },
+            ],
+        }],
+    ));
+    let half_lp = swept_lp.samples.len() / 2;
+    let static_late = analyze_audio(&static_lp.samples[half_lp..], 44100, 2, None);
+    let swept_late = analyze_audio(&swept_lp.samples[half_lp..], 44100, 2, None);
+    assert!(
+        swept_late.spectral_bands.high_ratio > static_late.spectral_bands.high_ratio * 3.0,
+        "expected automated LowPass cutoff opening to lift high_ratio ({} vs {})",
+        swept_late.spectral_bands.high_ratio,
+        static_late.spectral_bands.high_ratio
+    );
+
+    // 2. Stateful Delay mix + Feedback, Reverb room/damping/mix, Saturate drive, StereoWidth
+    let complex_mod = compile_song(&base_saw_song(
+        vec![
+            FxConfig::Delay {
+                delay_beats: 0.5,
+                feedback: 0.2,
+                mix: 0.0,
+            },
+            FxConfig::Reverb {
+                room_size: 0.3,
+                damping: 0.7,
+                mix: 0.0,
+            },
+            FxConfig::Saturate { drive: 1.0 },
+            FxConfig::StereoWidth { width: 1.0 },
+        ],
+        vec![
+            AutomationLane {
+                target: AutomationTarget::FxParam {
+                    fx_index: 0,
+                    param: FxAutomationParam::Mix,
+                },
+                points: vec![
+                    AutomationPoint {
+                        beat: 0.0,
+                        value: 0.0,
+                        curve: AutomationCurve::Step,
+                    },
+                    AutomationPoint {
+                        beat: 2.0,
+                        value: 0.65,
+                        curve: AutomationCurve::Smooth,
+                    },
+                ],
+            },
+            AutomationLane {
+                target: AutomationTarget::FxParam {
+                    fx_index: 1,
+                    param: FxAutomationParam::RoomSize,
+                },
+                points: vec![
+                    AutomationPoint {
+                        beat: 0.0,
+                        value: 0.3,
+                        curve: AutomationCurve::Linear,
+                    },
+                    AutomationPoint {
+                        beat: 3.0,
+                        value: 0.85,
+                        curve: AutomationCurve::Linear,
+                    },
+                ],
+            },
+            AutomationLane {
+                target: AutomationTarget::FxParam {
+                    fx_index: 2,
+                    param: FxAutomationParam::Drive,
+                },
+                points: vec![
+                    AutomationPoint {
+                        beat: 0.0,
+                        value: 1.0,
+                        curve: AutomationCurve::Linear,
+                    },
+                    AutomationPoint {
+                        beat: 3.0,
+                        value: 4.5,
+                        curve: AutomationCurve::Linear,
+                    },
+                ],
+            },
+            AutomationLane {
+                target: AutomationTarget::FxParam {
+                    fx_index: 3,
+                    param: FxAutomationParam::Width,
+                },
+                points: vec![
+                    AutomationPoint {
+                        beat: 0.0,
+                        value: 0.5,
+                        curve: AutomationCurve::Linear,
+                    },
+                    AutomationPoint {
+                        beat: 3.0,
+                        value: 1.6,
+                        curve: AutomationCurve::Linear,
+                    },
+                ],
+            },
+        ],
+    ));
+    assert!(complex_mod.samples.iter().all(|s| s.is_finite()));
+    let mod_peak = complex_mod
+        .samples
+        .iter()
+        .copied()
+        .map(f32::abs)
+        .fold(0.0_f32, f32::max);
+    assert!(mod_peak > 0.05);
+
+    // 3. Serde default omission on Song/Track/Bus
+    let val = serde_json::to_value(base_saw_song(Vec::new(), Vec::new())).unwrap();
+    assert!(val.get("master_output").is_none());
+    assert!(val["tracks"][0].get("mute").is_none());
+    assert!(val["tracks"][0].get("solo").is_none());
+}
+
+#[test]
+fn test_track_and_bus_mute_solo_semantics() {
+    let make_track = |id: &str, freq_note: u8, mute: bool, solo: bool, sc_src: Option<&str>| {
+        let mut fx = Vec::new();
+        if let Some(src) = sc_src {
+            fx.push(FxConfig::Sidechain {
+                source_track: src.to_string(),
+                amount: 0.9,
+                threshold_db: -30.0,
+                attack_sec: 0.002,
+                release_sec: 0.08,
+            });
+        }
+        Track {
+            id: id.to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sine,
+                adsr: Adsr {
+                    attack_sec: 0.005,
+                    decay_sec: 0.05,
+                    sustain_level: 1.0,
+                    release_sec: 0.05,
+                },
+                timbre: None,
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx,
+            output: None,
+            mute,
+            solo,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+            sends: Vec::new(),
+            clips: Vec::new(),
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 1.0,
+                midi_note: freq_note,
+                velocity: 0.9,
+                ..Default::default()
+            }],
+        }
+    };
+
+    // Solo isolates pad cleanly
+    let solo_song = Song {
+        tempo: 120.0,
+        tracks: vec![
+            make_track("kick", 36, false, false, None),
+            make_track("pad", 69, false, true, None),
+        ],
+        ..Default::default()
+    };
+    let only_pad_song = Song {
+        tempo: 120.0,
+        tracks: vec![make_track("pad", 69, false, false, None)],
+        ..Default::default()
+    };
+    assert_eq!(
+        compile_song(&solo_song).samples,
+        compile_song(&only_pad_song).samples
+    );
+
+    // Muted ghost kick still pumps ducked bass without leaking kick audio
+    let dry_bass = compile_song(&Song {
+        tempo: 120.0,
+        tracks: vec![make_track("bass", 45, false, false, None)],
+        ..Default::default()
+    });
+    let ghost_sidechain_bass = compile_song(&Song {
+        tempo: 120.0,
+        tracks: vec![
+            make_track("kick", 36, true, false, None),
+            make_track("bass", 45, false, false, Some("kick")),
+        ],
+        ..Default::default()
+    });
+    let dry_energy: f32 = dry_bass.samples.iter().map(|s| s * s).sum();
+    let ducked_energy: f32 = ghost_sidechain_bass.samples.iter().map(|s| s * s).sum();
+    assert!(
+        ducked_energy < dry_energy * 0.8,
+        "expected muted ghost kick to duck bass ({ducked_energy} vs {dry_energy})"
+    );
+
+    // Bus mute silences bus wet return
+    let bus_muted_song = Song {
+        tempo: 120.0,
+        buses: vec![Bus {
+            id: "submix".to_string(),
+            fx: Vec::new(),
+            sends: Vec::new(),
+            output: None,
+            mute: true,
+            solo: false,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+        }],
+        master_output: Some("submix".to_string()),
+        tracks: vec![make_track("kick", 36, false, false, None)],
+        ..Default::default()
+    };
+    let peak_bus_muted = compile_song(&bus_muted_song)
+        .samples
+        .iter()
+        .copied()
+        .map(f32::abs)
+        .fold(0.0_f32, f32::max);
+    assert_eq!(peak_bus_muted, 0.0);
+
+    // Pre-lint warns ALL_TRACKS_MUTED when every track is muted
+    let all_muted_audit = analyze_manifest(&Song {
+        tempo: 120.0,
+        tracks: vec![make_track("kick", 36, true, false, None)],
+        ..Default::default()
+    });
+    assert!(
+        all_muted_audit
+            .findings
+            .iter()
+            .any(|f| f.code == "ALL_TRACKS_MUTED")
+    );
+}
+
+#[test]
+fn test_master_output_routing_and_fx_automation_prelint() {
+    let song_via_master_out = Song {
+        tempo: 120.0,
+        master_output: Some("mix_bus".to_string()),
+        buses: vec![Bus {
+            id: "mix_bus".to_string(),
+            fx: vec![FxConfig::Gain { gain_db: -6.0 }],
+            sends: Vec::new(),
+            output: None,
+            mute: false,
+            solo: false,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+        }],
+        tracks: vec![Track {
+            id: "t1".to_string(),
+            instrument: InstrumentConfig::Synth {
+                waveform: Waveform::Sine,
+                adsr: Adsr::default(),
+                timbre: None,
+                pitch_env: None,
+                unison: None,
+                lfo: None,
+                fm: None,
+                filter_env: None,
+            },
+            fx: Vec::new(),
+            output: None,
+            mute: false,
+            solo: false,
+            gain_db: 0.0,
+            pan: 0.0,
+            automation: Vec::new(),
+            sends: Vec::new(),
+            clips: Vec::new(),
+            events: vec![NoteEvent {
+                start_beats: 0.0,
+                duration_beats: 1.0,
+                midi_note: 60,
+                velocity: 0.9,
+                ..Default::default()
+            }],
+        }],
+        ..Default::default()
+    };
+
+    let mut explicit_track_route = song_via_master_out.clone();
+    explicit_track_route.master_output = None;
+    explicit_track_route.tracks[0].output = Some("mix_bus".to_string());
+
+    assert_eq!(
+        compile_song(&song_via_master_out).samples,
+        compile_song(&explicit_track_route).samples
+    );
+
+    // Unknown master_output + invalid FxParam both caught by prelint and ignored safely on compile
+    let mut broken = song_via_master_out;
+    broken.master_output = Some("missing_bus".to_string());
+    broken.tracks[0].automation.push(AutomationLane {
+        target: AutomationTarget::FxParam {
+            fx_index: 3,
+            param: FxAutomationParam::CutoffHz,
+        },
+        points: vec![AutomationPoint {
+            beat: 0.0,
+            value: 500.0,
+            curve: AutomationCurve::Linear,
+        }],
+    });
+    let audit = analyze_manifest(&broken);
+    assert!(
+        audit
+            .findings
+            .iter()
+            .any(|f| f.code == "UNKNOWN_ROUTING_TARGET")
+    );
+    assert!(
+        audit
+            .findings
+            .iter()
+            .any(|f| f.code == "UNKNOWN_AUTOMATION_TARGET")
+    );
+    assert!(!compile_song(&broken).samples.is_empty());
 }

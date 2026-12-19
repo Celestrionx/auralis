@@ -1,7 +1,7 @@
 use crate::model::{
-    Adsr, AutomationTarget, Clip, FilterEnvelope, FilterSweepMode, FmConfig, FxConfig,
-    InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, Song, Track,
-    UnisonConfig, Waveform,
+    Adsr, AutomationLane, AutomationTarget, Clip, FilterEnvelope, FilterSweepMode, FmConfig,
+    FxConfig, InstrumentConfig, LfoConfig, LoopPoints, NoteEvent, Pattern, PitchEnvelope, Song,
+    Track, UnisonConfig, Waveform,
 };
 use crate::soundfont::resolve_asset_path;
 use crate::synth::drum_kit_default_voices;
@@ -268,22 +268,14 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                 });
             }
         }
-        for lane in &track.automation {
-            if let AutomationTarget::Send { bus } = &lane.target
-                && !bus_ids.contains(bus.as_str())
-            {
-                findings.push(PreLintFinding {
-                    code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
-                    severity: AuditSeverity::Warning,
-                    track_id: Some(track.id.clone()),
-                    message: format!(
-                        "Track '{}' automation targets send bus '{}' which does not exist; lane ignored.",
-                        track.id, bus
-                    ),
-                    fix_hint: "Point the send lane at a bus defined in `buses`.".to_string(),
-                });
-            }
-        }
+        validate_automation_lanes(
+            &track.automation,
+            &format!("Track '{}'", track.id),
+            &track.fx,
+            &bus_ids,
+            Some(&track.id),
+            &mut findings,
+        );
 
         match &track.instrument {
             InstrumentConfig::SoundFont { soundfont_path, .. } => {
@@ -366,38 +358,55 @@ pub fn analyze_manifest(song: &Song) -> ManifestAudit {
                 });
             }
         }
-        for lane in &bus.automation {
-            if let AutomationTarget::Send { bus: target } = &lane.target
-                && !bus_ids.contains(target.as_str())
-            {
-                findings.push(PreLintFinding {
-                    code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
-                    severity: AuditSeverity::Warning,
-                    track_id: Some(bus.id.clone()),
-                    message: format!(
-                        "Bus '{}' automation targets send bus '{}' which does not exist; lane ignored.",
-                        bus.id, target
-                    ),
-                    fix_hint: "Point the send lane at a bus defined in `buses`.".to_string(),
-                });
-            }
-        }
+        validate_automation_lanes(
+            &bus.automation,
+            &format!("Bus '{}'", bus.id),
+            &bus.fx,
+            &bus_ids,
+            Some(&bus.id),
+            &mut findings,
+        );
     }
-    for lane in &song.master_automation {
-        if let AutomationTarget::Send { bus } = &lane.target {
-            findings.push(PreLintFinding {
-                code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
-                severity: AuditSeverity::Warning,
-                track_id: None,
-                message: format!(
-                    "Master automation targets send bus '{}' which does not exist; lane ignored.",
-                    bus
-                ),
-                fix_hint:
-                    "Automate `gain_db` or `pan` on master; sends are owned by tracks and buses."
-                        .to_string(),
-            });
-        }
+    validate_automation_lanes(
+        &song.master_automation,
+        "Master",
+        &song.master_fx,
+        &BTreeSet::new(),
+        None,
+        &mut findings,
+    );
+
+    if let Some(target) = &song.master_output
+        && !bus_ids.contains(target.as_str())
+    {
+        findings.push(PreLintFinding {
+            code: "UNKNOWN_ROUTING_TARGET".to_string(),
+            severity: AuditSeverity::Warning,
+            track_id: None,
+            message: format!(
+                "Song master_output targets unknown bus '{}'; tracks fall back to master.",
+                target
+            ),
+            fix_hint: "Define the target bus in `buses` or clear `master_output`.".to_string(),
+        });
+    }
+
+    let any_track_solo = song.tracks.iter().any(|t| t.solo);
+    if !song.tracks.is_empty()
+        && song
+            .tracks
+            .iter()
+            .all(|t| t.mute || (any_track_solo && !t.solo))
+    {
+        findings.push(PreLintFinding {
+            code: "ALL_TRACKS_MUTED".to_string(),
+            severity: AuditSeverity::Warning,
+            track_id: None,
+            message: "All tracks are muted (or excluded by solo); compiled audio will be silent."
+                .to_string(),
+            fix_hint: "Unmute at least one track or adjust `solo` flags before rendering."
+                .to_string(),
+        });
     }
 
     if song.tracks.is_empty() || total_resolved_events == 0 {
@@ -644,6 +653,7 @@ fn build_synthwave(tempo: f32) -> Song {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -666,6 +676,8 @@ fn build_synthwave(tempo: f32) -> Song {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -701,6 +713,8 @@ fn build_synthwave(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -764,6 +778,8 @@ fn build_synthwave(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -829,6 +845,8 @@ fn build_synthwave(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -890,6 +908,8 @@ fn build_synthwave(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -963,6 +983,7 @@ fn build_ambient(tempo: f32) -> Song {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -976,6 +997,8 @@ fn build_ambient(tempo: f32) -> Song {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1007,6 +1030,8 @@ fn build_ambient(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1065,6 +1090,8 @@ fn build_ambient(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1180,6 +1207,7 @@ fn build_drill(tempo: f32) -> Song {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1193,6 +1221,8 @@ fn build_drill(tempo: f32) -> Song {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1227,6 +1257,8 @@ fn build_drill(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1272,6 +1304,8 @@ fn build_drill(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1322,6 +1356,8 @@ fn build_drill(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1394,6 +1430,7 @@ fn build_orchestral(tempo: f32) -> Song {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1407,6 +1444,8 @@ fn build_orchestral(tempo: f32) -> Song {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1449,6 +1488,8 @@ fn build_orchestral(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1480,6 +1521,8 @@ fn build_orchestral(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1506,6 +1549,7 @@ fn build_sfx_impact(tempo: f32) -> Song {
         master_target_lufs: None,
         master_target_rms_db: None,
         tail_trim: None,
+        master_output: None,
         buses: Vec::new(),
         tempo,
         time_signature: (4, 4),
@@ -1516,6 +1560,8 @@ fn build_sfx_impact(tempo: f32) -> Song {
         tracks: vec![
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1548,6 +1594,8 @@ fn build_sfx_impact(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1577,6 +1625,8 @@ fn build_sfx_impact(tempo: f32) -> Song {
             },
             Track {
                 output: None,
+                mute: false,
+                solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
                 automation: Vec::new(),
@@ -1617,5 +1667,50 @@ fn build_sfx_impact(tempo: f32) -> Song {
                 events: vec![note(0.0, 1.5, 60, 0.72)],
             },
         ],
+    }
+}
+
+fn validate_automation_lanes(
+    lanes: &[AutomationLane],
+    owner_label: &str,
+    fx_list: &[FxConfig],
+    bus_ids: &BTreeSet<&str>,
+    track_id: Option<&str>,
+    findings: &mut Vec<PreLintFinding>,
+) {
+    for lane in lanes {
+        match &lane.target {
+            AutomationTarget::Send { bus } if !bus_ids.contains(bus.as_str()) => {
+                findings.push(PreLintFinding {
+                    code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
+                    severity: AuditSeverity::Warning,
+                    track_id: track_id.map(str::to_string),
+                    message: format!(
+                        "{owner_label} automation targets send bus '{bus}' which does not exist; lane ignored."
+                    ),
+                    fix_hint: "Point the send lane at a bus defined in `buses`.".to_string(),
+                });
+            }
+            AutomationTarget::FxParam { fx_index, param } => {
+                let valid = fx_list
+                    .get(*fx_index)
+                    .is_some_and(|fx| fx.supports_automation_param(*param));
+                if !valid {
+                    findings.push(PreLintFinding {
+                        code: "UNKNOWN_AUTOMATION_TARGET".to_string(),
+                        severity: AuditSeverity::Warning,
+                        track_id: track_id.map(str::to_string),
+                        message: format!(
+                            "{owner_label} automation targets unsupported fx[{fx_index}].{}; lane ignored.",
+                            param.as_str()
+                        ),
+                        fix_hint:
+                            "Target an existing FX stage index with a compatible parameter (`cutoff_hz`, `q`, `mix`, `feedback`, `room_size`, `damping`, `drive`, `width`, `gain_db`, `pan`)."
+                                .to_string(),
+                    });
+                }
+            }
+            AutomationTarget::GainDb | AutomationTarget::Pan | AutomationTarget::Send { .. } => {}
+        }
     }
 }
